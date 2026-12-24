@@ -26,7 +26,12 @@ for (let i = 0; !browser; i++) {
   catch (e) { if (i > 30) throw e; await new Promise((r) => setTimeout(r, 1000)); }
 }
 try {
-  const page = browser.contexts()[0].pages()[0];
+  let page;
+  for (let i = 0; !page && i < 30; i++) {
+    page = browser.contexts().flatMap((c) => c.pages())[0];
+    if (!page) await new Promise((r) => setTimeout(r, 1000));
+  }
+  assert.ok(page, "the window has no page");
   const problems = [];
   page.on("pageerror", (e) => problems.push(e.message));
   await page.waitForSelector(".row");
