@@ -61,6 +61,13 @@ class TikTokPageTest {
     @Test fun refusesIdsThatAreNotPlain() = assertEquals(PageResult.Unreadable,
         parseTikTokPage(page(""""webapp.video-detail":{"itemInfo":{"itemStruct":${item.replace("\"77\"", "\"../../x\"")}}}""")))
 
+    /** With ECO_PAGES=<folder of saved .html pages>, checks the parser against real ones. */
+    @Test fun readsRealPagesWhenGiven() {
+        val pages = java.io.File(System.getenv("ECO_PAGES") ?: return).listFiles()!!.filter { it.name.endsWith(".html") && "_video_" in it.name }
+        assertTrue(pages.isNotEmpty())
+        for (f in pages) { val s = found(f.readText()); println("${f.name}: ${s.title} | ${s.artist} | covers ${s.coverUrls.size} | videos ${s.videoUrls.size} | music ${s.musicUrl != null}"); assertNotNull(s.musicUrl); assertTrue(s.coverUrls.isNotEmpty()) }
+    }
+
     @Test fun reportsUnavailable() =
         assertEquals(PageResult.Unavailable, parseTikTokPage(page(""""webapp.video-detail":{"statusCode":10204,"statusMsg":"item doesn't exist"}""")))
 

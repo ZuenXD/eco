@@ -11,9 +11,9 @@
 
 ## Tasks
 - [x] 1. core `photoPostAsVideo`, `PageResult.NoSound`
-- [ ] 2. core `Export.kt`: `exportNames`, `playlistFile`; `Backup.kt`: `writeBackup`, `readBackup`; `Library.merge`, `Listening.merge`
-- [ ] 3. core `sync/`: `PairingCode`, `SyncServer` (HTTP mínimo sobre un SSLServerSocket), `Operation`
-- [ ] 4. app: `PhoneIdentity` (certificado), `Transfer` (exportar/recuperar), `ComputerScreen`
-- [ ] 5. desktop/src-tauri: `client.rs` (buscar, emparejar, sincronizar), `store.rs`, `main.rs`
-- [ ] 6. desktop/ui: interfaz
-- [ ] 7. Instalador y pruebas cruzadas (servidor Kotlin real con cliente Rust real; cliente bajo Wine)
+- [x] 2. core `Export.kt`: `exportNames`, `playlistFile`; `Backup.kt`: `writeBackup`, `readBackup`; `Library.merge`, `Listening.merge`
+- [x] 3. core `sync/`: `PairingCode`, `SyncServer` (HTTP mínimo sobre un SSLServerSocket), `Operation`
+- [x] 4. app: `PhoneIdentity` (certificado), `Transfer` (exportar/recuperar), `ComputerScreen`
+- [x] 5. desktop/src-tauri: `client.rs` (buscar, emparejar, sincronizar), `store.rs`, `main.rs`
+- [x] 6. desktop/ui: interfaz
+- [x] 7. Instalador y pruebas cruzadas (servidor Kotlin real con cliente Rust real; cliente bajo Wine)
