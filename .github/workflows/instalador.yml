@@ -38,6 +38,22 @@ jobs:
         run: |
           npm install --no-save --prefix desktop/test playwright-core@1
           node desktop/test/windows.mjs "$env:LOCALAPPDATA\Programs\Eco\Eco.exe" app/src/androidTest/assets pictures
+      - name: Diagnóstico
+        if: failure()
+        run: |
+          mkdir -Force pictures | Out-Null
+          $keys = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          "WebView2: " + ($keys | ForEach-Object { (Get-ItemProperty $_ -ErrorAction SilentlyContinue).pv })
+          $eco = Start-Process -PassThru "$env:LOCALAPPDATA\Programs\Eco\Eco.exe"
+          Start-Sleep 12
+          "Eco terminado: $($eco.HasExited) código: $($eco.ExitCode) ventana: '$($eco.MainWindowTitle)'"
+          Get-CimInstance Win32_Process -Filter "name='msedgewebview2.exe'" | Select-Object -First 1 -ExpandProperty CommandLine
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($img).CopyFromScreen(0, 0, 0, 0, $img.Size)
+          $img.Save("$pwd\pictures\escritorio.png")
+          Get-WinEvent -FilterHashtable @{LogName='Application'; Level=2} -MaxEvents 4 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: pantallas-windows, path: pictures, if-no-files-found: ignore }

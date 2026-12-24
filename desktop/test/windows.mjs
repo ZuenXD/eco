@@ -18,6 +18,7 @@ writeFileSync(join(data, "library.json"), JSON.stringify({ tracks: sounds.map(([
 writeFileSync(join(data, "state.json"), JSON.stringify({ device_id: "0".repeat(32), waves: { s0: wave, s1: wave, s2: wave } }));
 
 const app = spawn(exe, { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222 --autoplay-policy=no-user-gesture-required" } });
+app.on("exit", (code) => console.log("Eco se ha cerrado, código", code));
 let browser;
 for (let i = 0; !browser; i++) {
   try { browser = await chromium.connectOverCDP("http://127.0.0.1:9222"); }
