@@ -1,0 +1,209 @@
+package app.eco.core.sync
+
+import app.eco.core.Library
+import app.eco.core.Listening
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.json.Json
+import java.io.BufferedInputStream
+import java.io.Closeable
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.ServerSocket
+import java.net.Socket
+import java.security.MessageDigest
+import java.util.Base64
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+
+/** What the server needs from the app. */
+interface SyncData {
+    val phoneName: String
+    fun library(): Library
+    fun listening(): Listening
+    fun file(name: String): File
+    fun computers(): List<Computer>
+    fun saveComputer(computer: Computer)
+    fun update(change: (Library) -> Library)
+    fun updateListening(change: (Listening) -> Listening)
+}
+
+sealed interface SyncEvent {
+    data class NewCode(val code: String) : SyncEvent
+    data class Paired(val computer: String) : SyncEvent
+    data class Synced(val computer: String) : SyncEvent
+    data class Sending(val computer: String, val file: String) : SyncEvent
+}
+
+/**
+ * The phone's side of the sync: a very small HTTPS server that understands three requests and nothing else.
+ * [socket] must be a TLS socket whose certificate has this SHA-256 [fingerprint].
+ */
+class SyncServer(
+    private val socket: ServerSocket,
+    private val fingerprint: ByteArray,
+    private val data: SyncData,
+    private val onEvent: (SyncEvent) -> Unit,
+) : Closeable {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    // At most 8 connections at once and none queued: a flood is turned away instead of piling up.
+    private val workers = ThreadPoolExecutor(0, 8, 10, TimeUnit.SECONDS, java.util.concurrent.SynchronousQueue()) { _, _ -> throw java.util.concurrent.RejectedExecutionException() }
+    private val open = java.util.Collections.synchronizedSet(mutableSetOf<Socket>())
+    private var code = ""
+    private var key: ByteArray? = null
+    private var failures = 0
+
+    fun start() {
+        renewCode()
+        Thread({
+            while (!socket.isClosed) {
+                val client = try { socket.accept() } catch (e: IOException) { if (socket.isClosed) break else continue }
+                open += client
+                try { workers.execute { serve(client) } } catch (e: java.util.concurrent.RejectedExecutionException) { drop(client) }
+            }
+        }, "eco-sync").start()
+    }
+
+    override fun close() {
+        runCatching { socket.close() }
+        synchronized(open) { open.toList() }.forEach(::drop)
+        workers.shutdown()
+    }
+
+    private fun drop(client: Socket) { runCatching { client.close() }; open -= client }
+
+    @Synchronized private fun renewCode() {
+        code = Pairing.newCode(); key = null; failures = 0
+        onEvent(SyncEvent.NewCode(code))
+    }
+
+    private fun serve(client: Socket) {
+        try {
+            client.soTimeout = 20_000
+            client.tcpNoDelay = true
+            val input = BufferedInputStream(client.getInputStream())
+            val output = client.getOutputStream().buffered(64 * 1024)
+            while (true) {
+                val request = readRequest(input) ?: break
+                if (!answer(request, output)) break
+            }
+        } catch (e: IOException) {
+            // The other side left or did not speak our language.
+        } catch (e: IllegalArgumentException) {
+            // Malformed message.
+        } finally {
+            drop(client)
+        }
+    }
+
+    private class Request(val method: String, val path: String, val token: String?, val body: String)
+
+    private fun readRequest(input: InputStream): Request? {
+        var left = 8 * 1024
+        fun line(): String? {
+            val s = StringBuilder()
+            while (true) {
+                val c = input.read()
+                if (c < 0) return if (s.isEmpty()) null else throw IOException()
+                if (--left < 0) throw IOException()
+                if (c == '\n'.code) return s.toString().trimEnd('\r')
+                s.append(c.toChar())
+            }
+        }
+        val first = (line() ?: return null).split(' ')
+        if (first.size != 3) throw IOException()
+        var length = 0; var token: String? = null
+        while (true) {
+            val h = line() ?: throw IOException()
+            if (h.isEmpty()) break
+            val value = h.substringAfter(':').trim()
+            when (h.substringBefore(':').lowercase()) {
+                "content-length" -> length = value.toIntOrNull()?.takeIf { it in 0..MAX_BODY } ?: throw IOException()
+                "transfer-encoding" -> throw IOException()
+                "authorization" -> token = value.removePrefix("Bearer ")
+            }
+        }
+        val body = ByteArray(length)
+        var at = 0
+        while (at < length) { val n = input.read(body, at, length - at); if (n < 0) throw IOException(); at += n }
+        return Request(first[0], first[1], token, String(body))
+    }
+
+    /** Returns whether the connection may be used again. */
+    private fun answer(r: Request, out: OutputStream): Boolean {
+        if (r.method == "POST" && r.path == "/pair") return pair(r, out)
+        val computer = r.token?.let(::owner) ?: return reply(out, 401)
+        return when {
+            r.method == "POST" && r.path == "/sync" -> sync(computer, r, out)
+            r.method == "GET" && r.path.startsWith("/file/") -> sendFile(computer, r.path.removePrefix("/file/"), out)
+            else -> reply(out, 404)
+        }
+    }
+
+    private fun owner(token: String): Computer? {
+        val hash = runCatching { Pairing.sha256(Base64.getDecoder().decode(token)) }.getOrNull() ?: return null
+        return data.computers().firstOrNull { MessageDigest.isEqual(Base64.getDecoder().decode(it.tokenHash), hash) }
+    }
+
+    @Synchronized private fun pair(r: Request, out: OutputStream): Boolean {
+        val ask = json.decodeFromString(PairRequest.serializer(), r.body)
+        val nonce = Base64.getDecoder().decode(ask.nonce)
+        require(nonce.size == 32 && Regex("[0-9a-f]{32}").matches(ask.id))
+        val k = key ?: Pairing.key(code, fingerprint).also { key = it }
+        if (!MessageDigest.isEqual(Pairing.proof(k, "pc", nonce, fingerprint), Base64.getDecoder().decode(ask.proof))) {
+            if (++failures >= MAX_FAILURES) renewCode()
+            return reply(out, 403)
+        }
+        val token = Pairing.newToken()
+        val b64 = Base64.getEncoder()
+        val name = ask.name.filter { !it.isISOControl() }.take(60).ifBlank { "Ordenador" }
+        data.saveComputer(Computer(ask.id, name, b64.encodeToString(Pairing.sha256(token))))
+        val answer = PairAnswer(b64.encodeToString(Pairing.proof(k, "phone", nonce, fingerprint)), b64.encodeToString(token), data.phoneName)
+        // A code works once.
+        renewCode()
+        onEvent(SyncEvent.Paired(name))
+        return reply(out, PairAnswer.serializer(), answer)
+    }
+
+    private fun sync(computer: Computer, r: Request, out: OutputStream): Boolean {
+        val ask = json.decodeFromString(SyncRequest.serializer(), r.body)
+        if (ask.ops.isNotEmpty()) data.update { lib -> ask.ops.fold(lib) { l, op -> l.apply(op) } }
+        if (ask.listening.isNotEmpty()) data.updateListening { it.withDevice(computer.id, ask.listening.filterValues { ms -> ms >= 0 }) }
+        data.saveComputer(computer.copy(lastSync = System.currentTimeMillis()))
+        val library = data.library()
+        val files = names(library).map { it to data.file(it) }.filter { it.second.isFile }.associate { it.first to it.second.length() }
+        onEvent(SyncEvent.Synced(computer.name))
+        return reply(out, SyncAnswer.serializer(), SyncAnswer(data.phoneName, library, data.listening().without(computer.id), files))
+    }
+
+    private fun sendFile(computer: Computer, name: String, out: OutputStream): Boolean {
+        // Only names that belong to the library, so no other file of the phone can be asked for.
+        if (name !in names(data.library())) return reply(out, 404)
+        val file = data.file(name)
+        if (!file.isFile) return reply(out, 404)
+        onEvent(SyncEvent.Sending(computer.name, name))
+        val length = file.length()
+        head(out, 200, "application/octet-stream", length)
+        file.inputStream().use { input ->
+            if (input.copyTo(out, 64 * 1024) != length) throw IOException()
+        }
+        out.flush()
+        return true
+    }
+
+    private fun names(l: Library) = l.tracks.flatMapTo(mutableSetOf()) { listOfNotNull(it.audioFile, it.coverFile) }
+
+    private fun <T> reply(out: OutputStream, type: KSerializer<T>, value: T): Boolean {
+        val body = json.encodeToString(type, value).toByteArray()
+        head(out, 200, "application/json", body.size.toLong()); out.write(body); out.flush()
+        return true
+    }
+
+    private fun reply(out: OutputStream, status: Int): Boolean { head(out, status, "text/plain", 0); out.flush(); return false }
+
+    private fun head(out: OutputStream, status: Int, type: String, length: Long) =
+        out.write("HTTP/1.1 $status Eco\r\nContent-Type: $type\r\nContent-Length: $length\r\n${if (status == 200) "" else "Connection: close\r\n"}\r\n".toByteArray())
+
+    private companion object { const val MAX_BODY = 5_000_000; const val MAX_FAILURES = 5 }
+}

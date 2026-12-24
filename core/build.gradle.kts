@@ -10,3 +10,8 @@ dependencies {
     api(libs.serialization.json)
     testImplementation(libs.junit)
 }
+
+tasks.register<JavaExec>("fakePhone") {
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("app.eco.core.sync.FakePhoneKt")
+}

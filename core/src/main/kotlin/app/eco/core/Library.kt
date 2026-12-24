@@ -35,10 +35,11 @@ data class Library(val tracks: List<Track> = emptyList(), val playlists: List<Pl
     fun rename(id: String, title: String, artist: String) = edit(id) {
         it.copy(title = title.trim().ifEmpty { it.title }, artist = artist.trim().ifEmpty { it.artist })
     }
+    fun setFavorite(id: String, value: Boolean) = edit(id) { it.copy(favorite = value) }
     fun toggleFavorite(id: String) = edit(id) { it.copy(favorite = !it.favorite) }
     fun setLyrics(id: String, lyrics: String?) = edit(id) { it.copy(lyrics = lyrics?.trim()?.ifEmpty { null }) }
 
-    fun createPlaylist(id: String, name: String) = copy(playlists = playlists + Playlist(id, name.trim().ifEmpty { "Mi playlist" }))
+    fun createPlaylist(id: String, name: String) = if (playlist(id) != null) this else copy(playlists = playlists + Playlist(id, name.trim().ifEmpty { "Mi playlist" }))
     fun renamePlaylist(id: String, name: String) = editPlaylist(id) { it.copy(name = name.trim().ifEmpty { it.name }) }
     fun deletePlaylist(id: String) = copy(playlists = playlists.filter { it.id != id })
     fun addToPlaylist(playlistId: String, trackId: String) = editPlaylist(playlistId) {
@@ -46,6 +47,16 @@ data class Library(val tracks: List<Track> = emptyList(), val playlists: List<Pl
     }
     fun removeFromPlaylist(playlistId: String, trackId: String) =
         editPlaylist(playlistId) { it.copy(trackIds = it.trackIds - trackId) }
+
+    /** Adds what only [other] has. Nothing already here is removed or overwritten. */
+    fun merge(other: Library): Library {
+        val known = tracks.associateBy { it.id }
+        val theirs = other.tracks.associateBy { it.id }
+        val all = tracks.map { t -> if (t.lyrics == null) t.copy(lyrics = theirs[t.id]?.lyrics) else t } + other.tracks.filter { it.id !in known }
+        val lists = playlists.map { p -> p.copy(trackIds = (p.trackIds + other.playlist(p.id)?.trackIds.orEmpty()).distinct()) } +
+            other.playlists.filter { playlist(it.id) == null }
+        return Library(all.sortedByDescending { it.addedAt }, lists)
+    }
 
     fun search(query: String): List<Track> {
         val words = plain(query).split(' ').filter { it.isNotEmpty() }

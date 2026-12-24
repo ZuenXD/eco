@@ -1,0 +1,101 @@
+package app.eco.core.sync
+
+import app.eco.core.Library
+import app.eco.core.Listening
+import app.eco.core.Track
+import kotlinx.serialization.json.Json
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+import java.net.URL
+import java.nio.file.Files
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import java.util.Base64
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.X509TrustManager
+
+class SyncServerTest {
+    private val dir = Files.createTempDirectory("eco").toFile().apply { File(this, "a.audio").writeText("sonido"); File(this, "private.txt").writeText("no") }
+    private val phone = FakePhone(dir, Library(listOf(Track("a", "A", "Ana", "a.audio", "falta.jpg"))).createPlaylist("p", "noche"))
+    private val b64 = Base64.getEncoder()
+    private val json = Json { encodeDefaults = true }
+    @After fun stop() { phone.server.close(); dir.deleteRecursively() }
+
+    private val anyCert = SSLContext.getInstance("TLS").apply {
+        init(null, arrayOf(object : X509TrustManager {
+            override fun checkClientTrusted(c: Array<X509Certificate>, a: String) = Unit
+            override fun checkServerTrusted(c: Array<X509Certificate>, a: String) = Unit
+            override fun getAcceptedIssuers() = emptyArray<X509Certificate>()
+        }), null)
+    }
+
+    private fun call(path: String, body: String? = null, token: String? = null): Pair<Int, String> {
+        val c = URL("https://127.0.0.1:${phone.port}$path").openConnection() as HttpsURLConnection
+        c.sslSocketFactory = anyCert.socketFactory; c.setHostnameVerifier { _, _ -> true }; c.readTimeout = 10_000
+        if (token != null) c.setRequestProperty("Authorization", "Bearer $token")
+        if (body != null) { c.doOutput = true; c.outputStream.use { it.write(body.toByteArray()) } }
+        return try { c.responseCode to (if (c.responseCode == 200) c.inputStream.reader().readText() else "") } catch (e: java.io.IOException) { -1 to "" }
+    }
+
+    private fun pair(code: String, fingerprint: ByteArray = phone.fingerprint, id: String = "0".repeat(32)): Pair<Int, PairAnswer?> {
+        val nonce = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val key = Pairing.key(code, fingerprint)
+        val (status, text) = call("/pair", json.encodeToString(PairRequest.serializer(), PairRequest(id, "PC", b64.encodeToString(nonce), b64.encodeToString(Pairing.proof(key, "pc", nonce, fingerprint)))))
+        val answer = if (status == 200) json.decodeFromString(PairAnswer.serializer(), text) else null
+        if (answer != null) assertArrayEquals(Pairing.proof(key, "phone", nonce, fingerprint), Base64.getDecoder().decode(answer.proof))
+        return status to answer
+    }
+
+    @Test fun pairsSyncsAndSendsFiles() {
+        phone.heard = Listening(mapOf(2026 to 1000L))
+        val token = pair(phone.code).second!!.token
+        val ops = """{"ops":[{"type":"favorite","trackId":"a","value":true},{"type":"createPlaylist","id":"q","name":"pc"},{"type":"addToPlaylist","playlistId":"q","trackId":"a"},{"type":"deletePlaylist","id":"p"}],"listening":{"2026":5000}}"""
+        repeat(2) {
+            val (status, text) = call("/sync", ops, token)
+            assertEquals(200, status)
+            val a = json.decodeFromString(SyncAnswer.serializer(), text)
+            assertTrue(a.library.track("a")!!.favorite); assertEquals(listOf("q"), a.library.playlists.map { it.id })
+            assertEquals(mapOf("a.audio" to 6L), a.files); assertEquals(mapOf(2026 to 1000L), a.listening)
+        }
+        assertEquals(6000L, phone.heard.total(2026))
+        assertEquals(200 to "sonido", call("/file/a.audio", token = token))
+        for (bad in listOf("private.txt", "../a.audio", "%2e%2e/x", "falta.jpg", "")) assertEquals(bad, 404, call("/file/$bad", token = token).first)
+    }
+
+    @Test fun nothingWithoutTheKey() {
+        assertEquals(401, call("/sync", "{}").first)
+        assertEquals(401, call("/file/a.audio", token = b64.encodeToString(ByteArray(32))).first)
+        assertEquals(401, call("/", token = "%%%").first)
+    }
+
+    @Test fun codeWorksOnceAndChangesAfterFiveMistakes() {
+        val first = phone.code
+        assertEquals(200, pair(first).first); assertNotEquals(first, phone.code)
+        assertEquals(403, pair(first).first)
+        val second = phone.code
+        repeat(4) { assertEquals(403, pair("0000000000").first) }
+        assertNotEquals(second, phone.code)
+        assertEquals(200, pair(phone.code).first)
+    }
+
+    @Test fun proofMadeForAnotherCertificateIsRefused() = assertEquals(403, pair(phone.code, ByteArray(32)).first)
+
+    @Test fun survivesNonsense() {
+        assertEquals(-1, call("/pair", "{").first)
+        assertEquals(-1, call("/pair", "x".repeat(6_000_000)).first)
+        val token = pair(phone.code).second!!.token
+        assertEquals(-1, call("/sync", """{"ops":[{"type":"format"}]}""", token).first)
+        assertEquals(200, call("/sync", "{}", token).first)
+        assertEquals(200, call("/sync", """{"ops":[{"type":"createPlaylist","id":"../x","name":"x"},{"type":"favorite","trackId":"zz","value":true}]}""", token).first)
+        assertEquals(listOf("p"), phone.lib.playlists.map { it.id })
+    }
+
+    @Test fun codesAreLongAndReadable() {
+        val codes = List(200) { Pairing.newCode() }
+        assertEquals(200, codes.toSet().size)
+        assertTrue(codes.all { it.length == 10 && it.none { c -> c in "ILOU" } })
+    }
+}

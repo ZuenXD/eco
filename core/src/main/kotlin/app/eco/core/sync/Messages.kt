@@ -1,0 +1,37 @@
+package app.eco.core.sync
+
+import app.eco.core.Library
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+const val SYNC_PORT = 47813
+
+/** A change made on the computer, sent to the phone at the next sync. Repeating one has no further effect. */
+@Serializable
+sealed interface Operation {
+    @Serializable @SerialName("favorite") data class Favorite(val trackId: String, val value: Boolean) : Operation
+    @Serializable @SerialName("createPlaylist") data class CreatePlaylist(val id: String, val name: String) : Operation
+    @Serializable @SerialName("renamePlaylist") data class RenamePlaylist(val id: String, val name: String) : Operation
+    @Serializable @SerialName("deletePlaylist") data class DeletePlaylist(val id: String) : Operation
+    @Serializable @SerialName("addToPlaylist") data class AddToPlaylist(val playlistId: String, val trackId: String) : Operation
+    @Serializable @SerialName("removeFromPlaylist") data class RemoveFromPlaylist(val playlistId: String, val trackId: String) : Operation
+}
+
+private val plainId = Regex("[A-Za-z0-9_-]{1,80}")
+
+fun Library.apply(op: Operation): Library = when (op) {
+    is Operation.Favorite -> setFavorite(op.trackId, op.value)
+    is Operation.CreatePlaylist -> if (plainId.matches(op.id)) createPlaylist(op.id, op.name.take(120)) else this
+    is Operation.RenamePlaylist -> renamePlaylist(op.id, op.name.take(120))
+    is Operation.DeletePlaylist -> deletePlaylist(op.id)
+    is Operation.AddToPlaylist -> addToPlaylist(op.playlistId, op.trackId)
+    is Operation.RemoveFromPlaylist -> removeFromPlaylist(op.playlistId, op.trackId)
+}
+
+@Serializable data class PairRequest(val id: String, val name: String, val nonce: String, val proof: String)
+@Serializable data class PairAnswer(val proof: String, val token: String, val phone: String)
+@Serializable data class SyncRequest(val ops: List<Operation> = emptyList(), val listening: Map<Int, Long> = emptyMap())
+@Serializable data class SyncAnswer(val phone: String, val library: Library, val listening: Map<Int, Long>, val files: Map<String, Long>)
+
+/** A computer that was given a key. Only a hash of the key is kept here. */
+@Serializable data class Computer(val id: String, val name: String, val tokenHash: String, val lastSync: Long = 0)
