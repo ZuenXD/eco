@@ -1,7 +1,11 @@
 name: Instalador en Windows
-# Installs the published version on a real Windows and checks that it opens and plays.
+# Builds the installer, installs it on a real Windows and checks that Eco opens and plays.
 on:
-  release: { types: [published] }
+  push:
+    branches: [main]
+    paths: ["desktop/**", "i18n/**", "gradle.properties", ".github/workflows/instalador.yml"]
+  pull_request:
+    paths: ["desktop/**", "i18n/**"]
   workflow_dispatch:
 permissions: { contents: read }
 jobs:
@@ -9,13 +13,29 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - run: gh release download --pattern "Eco-Setup-*.exe" --output Eco-Setup.exe
-        env: { GH_TOKEN: "${{ github.token }}" }
-      - run: Start-Process -Wait .\Eco-Setup.exe -ArgumentList '/S'
-      - run: |
+      - name: Compilar
+        working-directory: desktop
+        run: |
+          rustup target add x86_64-pc-windows-gnu
+          cargo build --release -p eco --target x86_64-pc-windows-gnu
+      - name: Crear el instalador
+        working-directory: desktop
+        run: |
+          $nsis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+          if (-not $nsis) { $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }
+          if (-not (Test-Path $nsis)) { choco install nsis -y --no-progress }
+          & $nsis "/DBIN=$pwd\target\x86_64-pc-windows-gnu\release" "/DOUT=$pwd\Eco-Setup.exe" installer\eco.nsi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Instalar
+        run: |
+          $p = Start-Process -Wait -PassThru desktop\Eco-Setup.exe -ArgumentList '/S'
+          if ($p.ExitCode) { exit $p.ExitCode }
+          Get-ChildItem "$env:LOCALAPPDATA\Programs\Eco"
+      - name: Abrir y reproducir
+        timeout-minutes: 6
+        run: |
           npm install --no-save --prefix desktop/test playwright-core@1
           node desktop/test/windows.mjs "$env:LOCALAPPDATA\Programs\Eco\Eco.exe" app/src/androidTest/assets pictures
-        timeout-minutes: 5
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: pantallas-windows, path: pictures }
+        with: { name: pantallas-windows, path: pictures, if-no-files-found: ignore }
