@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -15,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -107,6 +109,7 @@ fun NowPlaying(ui: EcoUi, track: Track, onClose: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SeekBar(player: PlayerConnection, track: Track) {
     val position by rememberPosition(player)
@@ -116,7 +119,14 @@ private fun SeekBar(player: PlayerConnection, track: Track) {
     Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
         Slider(shown, { dragging = it }, Modifier.semantics { contentDescription = "Posición" },
             onValueChangeFinished = { dragging?.let { player.seek((it * total).toLong()) }; dragging = null },
-            colors = SliderDefaults.colors(thumbColor = Paper, activeTrackColor = Paper, inactiveTrackColor = Paper.copy(alpha = 0.25f)))
+            thumb = { Box(Modifier.size(14.dp).background(Paper, CircleShape)) },
+            track = { state ->
+                Canvas(Modifier.fillMaxWidth().height(4.dp)) {
+                    val round = CornerRadius(size.height / 2)
+                    drawRoundRect(Paper.copy(alpha = 0.25f), cornerRadius = round)
+                    drawRoundRect(Paper, size = size.copy(width = size.width * state.value), cornerRadius = round)
+                }
+            })
         Row(Modifier.padding(horizontal = 4.dp)) {
             Text(formatTime((shown * total).toLong()), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = Paper.copy(alpha = 0.75f))
             Text(formatTime(total), style = MaterialTheme.typography.bodySmall, color = Paper.copy(alpha = 0.75f))

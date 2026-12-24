@@ -104,6 +104,24 @@ class SaveFlowTest {
         }
     }
 
+    @Test fun playButtonRecoversAfterAnError() {
+        val a = save { app.saver.fromFile(file("v.mp4")) }
+        val hidden = app.repo.newFile("hidden")
+        assertTrue(app.repo.audio(a).renameTo(hidden))
+        runBlocking {
+            withContext(Dispatchers.Main) {
+                val p = PlayerConnection(app)
+                p.connect(); p.play(listOf(a), a.id)
+                withTimeout(60_000) { while (!p.failed) delay(100) }
+                assertFalse(p.isPlaying)
+                assertTrue(hidden.renameTo(app.repo.audio(a)))
+                p.toggle()
+                withTimeout(60_000) { while (p.position < 500) delay(100) }
+                p.forget(a.id); p.disconnect()
+            }
+        }
+    }
+
     @Test fun findsLyrics() = runBlocking {
         assertEquals("Primera línea\nSegunda línea", app.lyrics.search("Die For You", "").single().lyrics)
     }

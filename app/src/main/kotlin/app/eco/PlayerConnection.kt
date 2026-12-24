@@ -2,12 +2,15 @@ package app.eco
 
 import android.content.ComponentName
 import android.content.Context
+import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import app.eco.core.Track
@@ -50,9 +53,10 @@ class PlayerConnection(private val context: Context) {
         controller = null
     }
 
+    @OptIn(UnstableApi::class)
     private fun read(p: Player) {
         currentId = p.currentMediaItem?.mediaId
-        isPlaying = p.isPlaying
+        isPlaying = !Util.shouldShowPlayButton(p)
         shuffle = p.shuffleModeEnabled
         repeat = p.repeatMode
     }
@@ -79,13 +83,9 @@ class PlayerConnection(private val context: Context) {
         else c.addMediaItems(c.currentMediaItemIndex + 1, items(listOf(track)))
     }
 
-    fun toggle() = withPlayer { c ->
-        if (c.isPlaying) c.pause() else {
-            if (c.playbackState == Player.STATE_IDLE) c.prepare()
-            if (c.playbackState == Player.STATE_ENDED) c.seekTo(0, 0)
-            c.play()
-        }
-    }
+    /** Also starts again after an error or at the end of the list. */
+    @OptIn(UnstableApi::class)
+    fun toggle() = withPlayer { Util.handlePlayPauseButtonAction(it) }
 
     fun next() = withPlayer { it.seekToNext() }
     fun previous() = withPlayer { it.seekToPrevious() }

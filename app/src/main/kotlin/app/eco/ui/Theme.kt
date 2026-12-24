@@ -27,7 +27,7 @@ private val scheme = darkColorScheme(
     surfaceVariant = CardHigh, onSurfaceVariant = Muted,
     surfaceContainerLowest = Ink, surfaceContainerLow = Card, surfaceContainer = Card,
     surfaceContainerHigh = Card, surfaceContainerHighest = CardHigh,
-    outline = Color(0xFF6E666C), outlineVariant = CardHigh,
+    outline = Color(0xFF6E666C), outlineVariant = Color(0xFF4F4853),
     error = Color(0xFFFFB4AB),
 )
 

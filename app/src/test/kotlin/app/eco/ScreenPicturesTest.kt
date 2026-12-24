@@ -1,0 +1,99 @@
+package app.eco
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Looper
+import android.view.View
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.eco.core.Library
+import app.eco.core.Track
+import app.eco.ui.*
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.io.File
+import java.time.Duration
+
+/** Draws each screen to build/pictures, to look at them without a phone. */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35], qualifiers = "es-w393dp-h851dp-420dpi")
+class ScreenPicturesTest {
+    private val app get() = ApplicationProvider.getApplicationContext<EcoApp>()
+    private val out = File("build/pictures").apply { mkdirs() }
+    private lateinit var lib: Library
+
+    @Before fun fill() {
+        val names = listOf("Noche en la azotea (sped up)" to "@velvet.edits", "Mar adentro" to "Lucía Prado", "esta parte uff" to "@k.lune",
+            "Neón y lluvia (slowed)" to "Marea Alta", "Verano 03" to "Los del Muelle")
+        lib = Library()
+        names.forEachIndexed { n, (title, artist) ->
+            app.repo.newFile("s$n.jpg").writeBytes(javaClass.getResourceAsStream("/c${n + 1}.jpg")!!.readBytes())
+            lib = lib.add(Track("s$n", title, artist, "s$n.audio", "s$n.jpg", 12_000L + n * 7_300, n.toLong(), n % 2 == 0,
+                if (n == 0) "Primera línea de la letra\nsegunda línea de la letra\n\ny aquí el estribillo" else null))
+        }
+        lib = lib.createPlaylist("p1", "late night").addToPlaylist("p1", "s1").addToPlaylist("p1", "s3").addToPlaylist("p1", "s0")
+            .createPlaylist("p2", "gym").addToPlaylist("p2", "s4")
+    }
+
+    private fun ui(playing: String? = null): EcoUi {
+        val player = PlayerConnection(app)
+        if (playing != null) {
+            state(player, "currentId", playing); state(player, "isPlaying", true)
+        }
+        return EcoUi(app.repo, player, app.lyrics, {}, {})
+    }
+
+    private fun state(p: PlayerConnection, name: String, value: Any) {
+        val f = PlayerConnection::class.java.getDeclaredField("$name\$delegate").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val target = f.get(p) as MutableState<Any>
+        target.value = value
+    }
+
+    private fun picture(name: String, content: @Composable () -> Unit) {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        activity.setContent { EcoTheme { Surface(color = Ink, contentColor = Paper) { content() } } }
+        // Covers load on another thread.
+        repeat(12) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); Thread.sleep(60) }
+        val views = Class.forName("android.view.WindowManagerGlobal").let { c ->
+            val g = c.getMethod("getInstance").invoke(null)
+            @Suppress("UNCHECKED_CAST")
+            (c.getDeclaredField("mViews").apply { isAccessible = true }.get(g) as List<View>).toList()
+        }
+        val base = activity.window.decorView
+        val bitmap = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        views.dropWhile { it !== base }.forEach { v ->
+            if (v !== base) canvas.drawColor(0x99000000.toInt())
+            canvas.save(); val at = IntArray(2).also(v::getLocationOnScreen); canvas.translate(at[0].toFloat(), at[1].toFloat()); v.draw(canvas); canvas.restore()
+        }
+        val file = File(out, "$name.png")
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        assertTrue(file.length() > 5_000)
+        activity.finish()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test fun welcome() = picture("1-bienvenida") { EcoApp(ui()) {} }
+    @Test fun home() { app.repo.update { lib }; picture("2-inicio") { EcoApp(ui("s0")) {} } }
+    @Test fun library() = picture("3-biblioteca") { LibraryScreen(ui(), lib) {} }
+    @Test fun playlist() = picture("4-playlist") { CollectionScreen(ui("s3"), lib, "p1") {} }
+    @Test fun player() = picture("5-reproductor") { NowPlaying(ui("s0"), lib.track("s0")!!) {} }
+    @Test fun search() = picture("6-buscar") { SearchScreen(ui(), lib) }
+    @Test fun trackMenu() = picture("7-menu") { Overlays(ui().apply { overlay = Overlay.TrackMenu("s1", "p1") }, lib) }
+    @Test fun lyrics() = picture("8-letra") { Overlays(ui().apply { overlay = Overlay.FindLyrics("s0") }, lib) }
+
+    private val draft get() = Draft("x", "esta parte uff", "@velvet.edits", app.repo.newFile("s2.jpg"), false) { it }
+    @Test fun shareReady() = picture("9-guardar") { ShareCard(CardState.Ready(draft), lib.playlists, { _, _, _, _ -> }, {}) }
+    @Test fun shareFailed() = picture("10-error") { ShareCard(CardState.Failed("TikTok no ha dejado leer este vídeo.", true), emptyList(), { _, _, _, _ -> }, {}) }
+}
