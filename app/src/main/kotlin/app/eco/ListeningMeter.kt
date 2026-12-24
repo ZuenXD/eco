@@ -5,16 +5,19 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.media3.common.Player
 
-/** Counts the time in which sound is really playing. Saves twice a minute, so little is lost if the phone turns off. */
+/** Counts the time in which each sound is really playing. Saves twice a minute, so little is lost if the phone turns off. */
 class ListeningMeter(private val repo: Repository) : Player.Listener {
     private val handler = Handler(Looper.getMainLooper())
     private var since: Long? = null
+    private var sound: String? = null
     private val tick = object : Runnable {
         override fun run() { save(); handler.postDelayed(this, EVERY_MS) }
     }
 
-    override fun onIsPlayingChanged(isPlaying: Boolean) {
-        if (!isPlaying) stop()
+    override fun onEvents(player: Player, events: Player.Events) {
+        val now = player.currentMediaItem?.mediaId
+        if (now != sound) { save(); sound = now }
+        if (!player.isPlaying) stop()
         else if (since == null) { since = SystemClock.elapsedRealtime(); handler.postDelayed(tick, EVERY_MS) }
     }
 
@@ -28,7 +31,7 @@ class ListeningMeter(private val repo: Repository) : Player.Listener {
         val start = since ?: return
         val now = SystemClock.elapsedRealtime()
         since = now
-        repo.addListening(now - start)
+        if (now > start) repo.addListening(now - start, sound)
     }
 
     private companion object { const val EVERY_MS = 30_000L }

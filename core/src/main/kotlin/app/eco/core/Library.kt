@@ -39,7 +39,7 @@ data class Library(val tracks: List<Track> = emptyList(), val playlists: List<Pl
     fun toggleFavorite(id: String) = edit(id) { it.copy(favorite = !it.favorite) }
     fun setLyrics(id: String, lyrics: String?) = edit(id) { it.copy(lyrics = lyrics?.trim()?.ifEmpty { null }) }
 
-    fun createPlaylist(id: String, name: String) = if (playlist(id) != null) this else copy(playlists = playlists + Playlist(id, name.trim().ifEmpty { "Mi playlist" }))
+    fun createPlaylist(id: String, name: String) = if (playlist(id) != null) this else copy(playlists = playlists + Playlist(id, name.trim().ifEmpty { t("Mi playlist") }))
     fun renamePlaylist(id: String, name: String) = editPlaylist(id) { it.copy(name = name.trim().ifEmpty { it.name }) }
     fun deletePlaylist(id: String) = copy(playlists = playlists.filter { it.id != id })
     fun addToPlaylist(playlistId: String, trackId: String) = editPlaylist(playlistId) {

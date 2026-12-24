@@ -1,7 +1,8 @@
 //! What this computer remembers, in its own folder.
 
-use crate::model::{Library, Operation, Years};
+use crate::model::{Library, Operation, Sounds, Years};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -24,7 +25,11 @@ pub struct State {
     /// Time listened here, and on the phone and its other computers.
     pub listening: Years,
     pub elsewhere: Years,
-    pub repeated: Vec<String>,
+    pub sounds: Sounds,
+    pub sounds_elsewhere: Sounds,
+    /// Each repeated sound with the one it repeats, and the picture of each sound.
+    pub originals: BTreeMap<String, String>,
+    pub waves: BTreeMap<String, String>,
     pub last_sync: u64,
 }
 
@@ -59,8 +64,9 @@ impl Store {
         self.save()
     }
 
-    pub fn listened(&mut self, year: i32, ms: u64) -> io::Result<()> {
+    pub fn listened(&mut self, year: i32, ms: u64, sound: &str) -> io::Result<()> {
         *self.state.listening.entry(year).or_default() += ms;
+        *self.state.sounds.entry(year).or_default().entry(sound.into()).or_default() += ms;
         write(&self.dir.join("state.json"), &self.state)
     }
 }

@@ -35,6 +35,7 @@ import app.eco.core.Playlist
 import app.eco.ui.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import app.eco.core.t
 
 sealed interface CardState {
     data object Loading : CardState
@@ -101,26 +102,26 @@ fun ShareCard(state: CardState, playlists: List<Playlist>, onSave: (Draft, Strin
                 when (state) {
                     CardState.Loading -> {
                         CircularProgressIndicator(Modifier.padding(top = 24.dp))
-                        Text("Buscando el sonido…", Modifier.padding(top = 18.dp, bottom = 24.dp), color = Muted)
+                        Text(t("Buscando el sonido…"), Modifier.padding(top = 18.dp, bottom = 24.dp), color = Muted)
                     }
                     is CardState.Failed -> {
                         Text(state.message, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
                         if (state.suggestFile) Text(
-                            "Prueba así: en TikTok pulsa Compartir > Guardar vídeo. Después abre Eco, pulsa + y elige ese vídeo.",
+                            t("Prueba así: en TikTok pulsa Compartir > Guardar vídeo. Después abre Eco, pulsa + y elige ese vídeo."),
                             Modifier.padding(top = 10.dp), color = Muted, textAlign = TextAlign.Center)
-                        Button(onClose, Modifier.padding(top = 20.dp).fillMaxWidth().height(50.dp)) { Text("Entendido") }
+                        Button(onClose, Modifier.padding(top = 20.dp).fillMaxWidth().height(50.dp)) { Text(t("Entendido")) }
                     }
                     is CardState.Repeated -> {
                         CoverImage(state.draft.cover, Modifier.size(130.dp), RoundedCornerShape(12.dp), small = false)
-                        Text("Ya tienes este audio", Modifier.padding(top = 18.dp), style = MaterialTheme.typography.headlineMedium)
-                        Text("Suena igual que «${state.original}».", Modifier.padding(top = 6.dp), color = Muted, textAlign = TextAlign.Center)
-                        Button(onClose, Modifier.padding(top = 20.dp).fillMaxWidth().height(50.dp)) { Text("No guardar") }
-                        TextButton(state.saveAnyway, Modifier.padding(top = 4.dp)) { Text("Guardar igualmente") }
+                        Text(t("Ya tienes este audio"), Modifier.padding(top = 18.dp), style = MaterialTheme.typography.headlineMedium)
+                        Text(t("Suena igual que «{0}».", state.original), Modifier.padding(top = 6.dp), color = Muted, textAlign = TextAlign.Center)
+                        Button(onClose, Modifier.padding(top = 20.dp).fillMaxWidth().height(50.dp)) { Text(t("No guardar")) }
+                        TextButton(state.saveAnyway, Modifier.padding(top = 4.dp)) { Text(t("Guardar igualmente")) }
                     }
                     is CardState.Saved -> {
                         CoverImage(state.draft.cover, Modifier.size(130.dp), RoundedCornerShape(12.dp), small = false)
                         Icon(Icons.Rounded.CheckCircle, null, Modifier.padding(top = 18.dp).size(44.dp), tint = Accent)
-                        Text("Guardado", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.headlineMedium)
+                        Text(t("Guardado"), Modifier.padding(top = 6.dp), style = MaterialTheme.typography.headlineMedium)
                     }
                     is CardState.Ready -> DraftForm(state.draft, playlists, false, onSave)
                     is CardState.Saving -> DraftForm(state.draft, playlists, true, onSave)
@@ -136,16 +137,16 @@ private fun DraftForm(draft: Draft, playlists: List<Playlist>, saving: Boolean, 
     var artist by remember(draft) { mutableStateOf(draft.artist) }
     var playlist by remember(draft) { mutableStateOf<String?>(null) }
     CoverImage(draft.cover, Modifier.size(150.dp), RoundedCornerShape(12.dp), small = false)
-    if (draft.alreadySaved) Text("Ya tienes este sonido", Modifier.padding(top = 14.dp), color = Accent)
+    if (draft.alreadySaved) Text(t("Ya tienes este sonido"), Modifier.padding(top = 14.dp), color = Accent)
     else {
-        OutlinedTextField(title, { title = it.take(120) }, Modifier.padding(top = 16.dp).fillMaxWidth(), !saving, label = { Text("Título") }, singleLine = true)
-        OutlinedTextField(artist, { artist = it.take(120) }, Modifier.padding(top = 8.dp).fillMaxWidth(), !saving, label = { Text("Artista") }, singleLine = true)
+        OutlinedTextField(title, { title = it.take(120) }, Modifier.padding(top = 16.dp).fillMaxWidth(), !saving, label = { Text(t("Título")) }, singleLine = true)
+        OutlinedTextField(artist, { artist = it.take(120) }, Modifier.padding(top = 8.dp).fillMaxWidth(), !saving, label = { Text(t("Artista")) }, singleLine = true)
     }
     if (playlists.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 12.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
         playlists.forEach { p -> FilterChip(playlist == p.id, { playlist = if (playlist == p.id) null else p.id }, { Text(p.name) }, enabled = !saving) }
     }
     Button({ onSave(draft, title, artist, playlist) }, Modifier.padding(top = 16.dp).fillMaxWidth().height(52.dp), !saving && (!draft.alreadySaved || playlist != null)) {
         if (saving) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = Paper)
-        else Text(if (draft.alreadySaved) "Añadir a la playlist" else "Guardar", style = MaterialTheme.typography.titleMedium)
+        else Text(if (draft.alreadySaved) t("Añadir a la playlist") else t("Guardar"), style = MaterialTheme.typography.titleMedium)
     }
 }

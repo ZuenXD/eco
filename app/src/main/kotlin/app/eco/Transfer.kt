@@ -29,13 +29,14 @@ class Transfer(private val context: Context, private val repo: Repository, priva
     var state by mutableStateOf<State>(State.Idle); private set
     private val index = JsonFile(repo.newFile("exported.json"), Exported.serializer(), Exported())
 
-    fun export(folder: Uri) = run("Exportando…") {
+    fun export(folder: Uri) = run(t("Exportando…")) {
         val n = exportTo(folder)
-        "Listo: ${if (n == 1) "1 sonido" else "$n sonidos"} en la carpeta «Eco». Dentro está también Eco-copia.zip."
+        tn("Listo: {0} sonido en la carpeta «Eco». Dentro está también Eco-copia.zip.", "Listo: {0} sonidos en la carpeta «Eco». Dentro está también Eco-copia.zip.", n.toLong())
     }
 
-    fun restore(copy: Uri) = run("Recuperando la copia…") {
-        when (val n = restoreFrom(copy)) { 0 -> "Ya tenías todo lo de esta copia."; 1 -> "Recuperado 1 sonido."; else -> "Recuperados $n sonidos." }
+    fun restore(copy: Uri) = run(t("Recuperando la copia…")) {
+        val n = restoreFrom(copy)
+        if (n == 0) t("Ya tenías todo lo de esta copia.") else tn("Recuperado {0} sonido.", "Recuperados {0} sonidos.", n.toLong())
     }
 
     private fun run(text: String, job: suspend () -> String) {
@@ -45,7 +46,7 @@ class Transfer(private val context: Context, private val repo: Repository, priva
             state = try { State.Done(job()) }
             catch (e: CancellationException) { throw e }
             catch (e: BadBackupException) { State.Failed("${e.message}.") }
-            catch (e: Exception) { State.Failed("No se ha podido terminar. Comprueba que quede espacio y vuelve a intentarlo.") }
+            catch (e: Exception) { State.Failed(t("No se ha podido terminar. Comprueba que quede espacio y vuelve a intentarlo.")) }
         }
     }
 
@@ -58,7 +59,7 @@ class Transfer(private val context: Context, private val repo: Repository, priva
         // Free every changed name first: two sounds may have swapped theirs.
         for ((id, old) in before) if (names[id] != old) folder.delete(old)
         tracks.forEachIndexed { i, t ->
-            withContext(Dispatchers.Main) { state = State.Working("Exportando ${i + 1} de ${tracks.size}", i / tracks.size.toFloat()) }
+            withContext(Dispatchers.Main) { state = State.Working(t("Exportando {0} de {1}", i + 1, tracks.size), i / tracks.size.toFloat()) }
             val file = repo.audio(t)
             val name = names.getValue(t.id)
             if (folder.size(name) != file.length()) folder.write(name) { out -> file.inputStream().use { it.copyTo(out) } }
@@ -69,7 +70,7 @@ class Transfer(private val context: Context, private val repo: Repository, priva
             val name = generateSequence(1) { it + 1 }.map { if (it == 1) "$base.m3u8" else "$base ($it).m3u8" }.first { used.add(it.lowercase()) }
             folder.write(name) { it.write(playlistFile(library.tracksOf(p.id).filter { t -> repo.audio(t).isFile }, names).toByteArray()) }
         }
-        withContext(Dispatchers.Main) { state = State.Working("Guardando la copia…", null) }
+        withContext(Dispatchers.Main) { state = State.Working(t("Guardando la copia…"), null) }
         // The previous copy is only replaced once the new one is complete.
         folder.write(NEW_COPY) { writeBackup(it, Backup(library = library, listening = repo.listening.value), repo::newFile) }
         folder.delete(COPY)

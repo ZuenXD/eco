@@ -1,0 +1,24 @@
+name: Fallo / Bug
+description: Algo no funciona como debería. / Something is not working.
+labels: [fallo]
+body:
+  - type: markdown
+    attributes:
+      value: Esto es público. No pongas enlaces a vídeos privados ni datos personales. / This is public. Do not include private links or personal data.
+  - type: textarea
+    id: what
+    attributes:
+      label: ¿Qué ha pasado, y qué esperabas? / What happened, and what did you expect?
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: ¿Qué hiciste justo antes? / What did you do just before?
+  - type: input
+    id: message
+    attributes:
+      label: Mensaje que salió, si hubo alguno / Message shown, if any
+  - type: input
+    id: version
+    attributes:
+      label: Versión / Version

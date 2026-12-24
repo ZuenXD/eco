@@ -10,13 +10,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.eco.core.Library
+import app.eco.core.Listening
+import app.eco.core.Release
+import app.eco.core.Strings
 import app.eco.core.Track
+import app.eco.core.waveform
+import app.eco.core.yearSummary
 import app.eco.ui.*
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -37,6 +44,11 @@ class ScreenPicturesTest {
     private lateinit var lib: Library
 
     @Before fun fill() {
+        // Loads the graphics library here, not on the thread that reads the covers.
+        val bytes = javaClass.getResourceAsStream("/c1.jpg")!!.readBytes()
+        Bitmap.createScaledBitmap(android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size), 16, 16, true).getPixel(0, 0)
+        android.graphics.Path().approximate(0.5f); android.graphics.Matrix().mapPoints(floatArrayOf(0f, 0f))
+        java.nio.FloatBuffer.allocate(1); android.graphics.Typeface.create("sans-serif", 0)
         val names = listOf("Noche en la azotea (sped up)" to "@velvet.edits", "Mar adentro" to "Lucía Prado", "esta parte uff" to "@k.lune",
             "Neón y lluvia (slowed)" to "Marea Alta", "Verano 03" to "Los del Muelle")
         lib = Library()
@@ -57,7 +69,8 @@ class ScreenPicturesTest {
         return ui(app.repo, player)
     }
 
-    private fun ui(repo: Repository, player: PlayerConnection) = EcoUi(repo, player, app.lyrics, {}, {}, ComputerLink(repo) { emptySet() }, app.transfer, {}, {})
+    private fun ui(repo: Repository, player: PlayerConnection) = EcoUi(repo, player, app.lyrics, {}, {}, ComputerLink(repo) { emptyMap() }, app.transfer, {}, {},
+        UpdateChecker(app.scope, "yo/eco", "1.3"), LanguageChoice(app) {}, {}) { t -> waveform(FloatArray(900) { i -> (0.35f + 0.3f * kotlin.math.sin(i / 23f + t.title.length) + 0.3f * kotlin.math.sin(i / 7f)).coerceAtLeast(0.02f) }) }
 
     private fun state(p: PlayerConnection, name: String, value: Any) {
         val f = PlayerConnection::class.java.getDeclaredField("$name\$delegate").apply { isAccessible = true }
@@ -68,9 +81,9 @@ class ScreenPicturesTest {
 
     private fun picture(name: String, content: @Composable () -> Unit) {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
-        activity.setContent { EcoTheme { Surface(color = Ink, contentColor = Paper) { content() } } }
+        activity.setContent { CompositionLocalProvider(LocalInspectionMode provides true) { EcoTheme { Surface(color = Ink, contentColor = Paper) { content() } } } }
         // Covers load on another thread.
-        repeat(12) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); Thread.sleep(60) }
+        repeat(25) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); Thread.sleep(60) }
         val views = Class.forName("android.view.WindowManagerGlobal").let { c ->
             val g = c.getMethod("getInstance").invoke(null)
             @Suppress("UNCHECKED_CAST")
@@ -93,16 +106,19 @@ class ScreenPicturesTest {
     @Test fun welcome() = picture("1-bienvenida") { EcoApp(ui()) {} }
     @Test fun home() { app.repo.update { lib }; picture("2-inicio") { EcoApp(ui("s0")) {} } }
     @Test fun library() = picture("3-biblioteca") { LibraryScreen(ui(), lib) {} }
-    @Test fun playlist() = picture("4-playlist") { CollectionScreen(ui("s3").apply { repeated = mapOf("s0" to "s4") }, lib, "p1") {} }
+    @Test fun playlist() { app.repo.update { lib }; picture("4-playlist") { CollectionScreen(ui("s3").apply { repeated = mapOf("s0" to "s1") }, lib, "p1") {} } }
     @Test fun player() = picture("5-reproductor") { NowPlaying(ui("s0"), lib.track("s0")!!) {} }
-    @Test fun listening() {
-        File(app.filesDir, "music").mkdirs()
-        File(app.filesDir, "music/listening.json").writeText("""{"years":{"2028":205260000,"2027":741000000,"2026":600000000}}""")
-        val repo = Repository(File(app.filesDir, "music"))
-        val ui = ui(repo, PlayerConnection(app))
-        picture("11-escucha") { ListeningScreen(ui, year = 2028) {} }
-    }
-    @Test fun computer() = picture("12-ordenador") { ComputerScreen(ui()) {} }
+    private val heard get() = Listening(mapOf(2028 to 205_260_000L, 2027 to 741_000_000L, 2026 to 600_000_000L),
+        sounds = mapOf(2028 to mapOf("s0" to 64_000_000L, "s3" to 41_000_000L, "s1" to 30_500_000L, "s4" to 9_000_000L, "s2" to 2_400_000L), 2027 to mapOf("s1" to 9_000_000L)))
+    @Test fun listening() { app.repo.updateListening { heard }; picture("11-escucha") { ListeningScreen(ui(), lib, year = 2028) {} } }
+    private fun story(page: Int) = picture("2$page-resumen") { YearStory(ui(), yearSummary(lib, heard, 2028).copy(saved = 5), page) {} }
+    @Test fun story0() = story(0)
+    @Test fun story1() = story(1)
+    @Test fun story2() = story(2)
+    @Test fun story3() = story(3)
+    @Test fun settings() = picture("12-ajustes") { SettingsScreen(ui().apply { updates.state = UpdateChecker.State.Found(Release("1.4", "- Más rápido\n- Arreglos", "x")) }) {} }
+    @Test fun german() { Strings.use("de", "es"); try { picture("30-aleman") { SettingsScreen(ui()) {} } } finally { Strings.use("es", "es") } }
+    @Test fun repeatedList() { app.repo.update { lib }; picture("15-repetidos") { CollectionScreen(ui().apply { repeated = mapOf("s3" to "s1", "s4" to "s2") }, lib, REPEATED) {} } }
     @Test fun connection() = picture("13-codigo") {
         Column(Modifier.padding(20.dp)) { Connection(ComputerLink.State.On("K7QM2XPD9F", "192.168.1.34", "Esperando al ordenador…"), linked = false) }
     }

@@ -8,6 +8,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.eco.core.BadBackupException
 import app.eco.core.Track
+import app.eco.core.WAVE_BARS
 import app.eco.core.sync.Pairing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -131,6 +132,9 @@ class SaveFlowTest {
                 p.forget(a.id); p.disconnect()
             }
         }
+        assertTrue(app.repo.listening.value.sounds.values.sumOf { it[a.id] ?: 0 } >= 1_000)
+        val wave = runBlocking { app.repeats.wave(a) }
+        assertEquals(WAVE_BARS, wave.size); assertTrue(wave.any { (it.toInt() and 0xFF) > 200 })
         assertEquals(total(), Repository(app.filesDir.resolve("music")).listening.value.years.values.sum())
     }
 

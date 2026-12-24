@@ -2,6 +2,7 @@ package app.eco.core.sync
 
 import app.eco.core.Library
 import app.eco.core.Listening
+import app.eco.core.t
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
 import java.io.BufferedInputStream
@@ -22,7 +23,8 @@ interface SyncData {
     val phoneName: String
     fun library(): Library
     fun listening(): Listening
-    fun repeated(): Set<String>
+    /** Each repeated sound with the one it repeats. */
+    fun repeated(): Map<String, String>
     fun file(name: String): File
     fun computers(): List<Computer>
     fun saveComputer(computer: Computer)
@@ -161,7 +163,7 @@ class SyncServer(
         }
         val token = Pairing.newToken()
         val b64 = Base64.getEncoder()
-        val name = ask.name.filter { !it.isISOControl() }.take(60).ifBlank { "Ordenador" }
+        val name = ask.name.filter { !it.isISOControl() }.take(60).ifBlank { t("Ordenador") }
         data.saveComputer(Computer(ask.id, name, b64.encodeToString(Pairing.sha256(token))))
         val answer = PairAnswer(b64.encodeToString(Pairing.proof(k, "phone", nonce, fingerprint)), b64.encodeToString(token), data.phoneName)
         // A code works once.
@@ -173,12 +175,17 @@ class SyncServer(
     private fun sync(computer: Computer, r: Request, out: OutputStream): Boolean {
         val ask = json.decodeFromString(SyncRequest.serializer(), r.body)
         if (ask.ops.isNotEmpty()) data.update { lib -> ask.ops.fold(lib) { l, op -> l.apply(op) } }
-        if (ask.listening.isNotEmpty()) data.updateListening { it.withDevice(computer.id, ask.listening.filterValues { ms -> ms >= 0 }) }
+        if (ask.listening.isNotEmpty()) data.updateListening { l ->
+            val known = data.library().tracks.mapTo(mutableSetOf()) { it.id }
+            l.withDevice(computer.id, ask.listening.filterValues { it >= 0 }, ask.sounds.mapValues { (_, heard) -> heard.filter { (id, ms) -> id in known && ms >= 0 } })
+        }
         data.saveComputer(computer.copy(lastSync = System.currentTimeMillis()))
         val library = data.library()
         val files = names(library).map { it to data.file(it) }.filter { it.second.isFile }.associate { it.first to it.second.length() }
         onEvent(SyncEvent.Synced(computer.name))
-        return reply(out, SyncAnswer.serializer(), SyncAnswer(data.phoneName, library, data.listening().without(computer.id), files, data.repeated()))
+        val elsewhere = data.listening().without(computer.id)
+        val originals = data.repeated()
+        return reply(out, SyncAnswer.serializer(), SyncAnswer(data.phoneName, library, elsewhere.allTotals(), files, originals.keys, originals, elsewhere.allSoundTotals(), waves(library)))
     }
 
     private fun sendFile(computer: Computer, name: String, out: OutputStream): Boolean {
@@ -195,6 +202,10 @@ class SyncServer(
         out.flush()
         return true
     }
+
+    private fun waves(l: Library) = l.tracks.mapNotNull { t ->
+        runCatching { data.file("${t.id}.wave").readBytes() }.getOrNull()?.takeIf { it.isNotEmpty() && it.size <= 1_000 }?.let { t.id to Base64.getEncoder().encodeToString(it) }
+    }.toMap()
 
     private fun names(l: Library) = l.tracks.flatMapTo(mutableSetOf()) { listOfNotNull(it.audioFile, it.coverFile) }
 

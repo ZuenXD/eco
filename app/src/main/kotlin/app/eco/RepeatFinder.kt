@@ -33,22 +33,36 @@ class RepeatFinder(private val repo: Repository, scope: CoroutineScope) {
             repo.library.map { l -> l.tracks.map { it.id } }.distinctUntilChanged().conflate().collect {
                 val next = known.refresh(repo.library.value.tracks, ::printOf)
                 if (next != known) { known = next; runCatching { file.save(next) }; state.value = next.originals }
+                // Sounds saved by earlier versions have no picture yet.
+                repo.library.value.tracks.filter { !repo.wave(it).isFile }.forEach(::learn)
             }
         }
     }
 
-    /** Fingerprint of a sound that is not saved yet. */
-    suspend fun listen(audio: File): SoundPrint = withContext(one) { soundPrint(audio) ?: SoundPrint(IntArray(0)) }
+    suspend fun listen(audio: File): Heard = withContext(one) { listenTo(audio) }
 
     /** The oldest saved sound that is the same. */
     suspend fun find(print: SoundPrint): Track? = withContext(one) {
-        repo.library.value.tracks.asReversed().firstOrNull { printOf(it)?.sameSoundAs(print) == true }
+        repo.library.value.tracks.asReversed().firstOrNull { printOf(it).sameSoundAs(print) }
     }
 
-    private fun printOf(track: Track): SoundPrint? {
+    /** Picture of a saved sound, drawn now if it is not yet. Empty when it cannot be decoded. */
+    suspend fun wave(track: Track): ByteArray = withContext(Dispatchers.IO) {
+        val saved = repo.wave(track)
+        if (!saved.isFile) learn(track)
+        runCatching { saved.readBytes() }.getOrDefault(ByteArray(0))
+    }
+
+    private fun printOf(track: Track): SoundPrint {
         val saved = repo.print(track)
-        if (saved.isFile) return SoundPrint.fromBytes(saved.readBytes())
-        // An empty print is kept for sounds that cannot be decoded, so as not to try each time.
-        return (soundPrint(repo.audio(track)) ?: SoundPrint(IntArray(0))).also { runCatching { saved.writeBytes(it.toBytes()) } }
+        return if (saved.isFile) SoundPrint.fromBytes(saved.readBytes()) else learn(track).print
+    }
+
+    /** Kept even when empty, so as not to try each time. */
+    private fun learn(track: Track): Heard = listenTo(repo.audio(track)).also { runCatching { keep(track, it) } }
+
+    fun keep(track: Track, heard: Heard) {
+        repo.print(track).writeBytes(heard.print.toBytes())
+        repo.wave(track).writeBytes(heard.wave)
     }
 }

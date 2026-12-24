@@ -13,6 +13,6 @@ class LyricsFinder {
     private val http = SafeHttp(Hosts::isLyrics)
 
     suspend fun search(song: String, artist: String): List<LyricsHit> = withContext(Dispatchers.IO) {
-        parseLrcLib(http.getText(lyricsSearchUrl(song, artist), mapOf("User-Agent" to "Eco/1.0")).body).take(20)
+        parseLrcLib(http.getText(lyricsSearchUrl(song, artist), mapOf("User-Agent" to "Eco")).body).take(20)
     }
 }

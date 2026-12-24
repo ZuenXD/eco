@@ -6,6 +6,8 @@ plugins {
 }
 kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+sourceSets.main { resources.srcDir("../i18n") }
+
 dependencies {
     api(libs.serialization.json)
     testImplementation(libs.junit)

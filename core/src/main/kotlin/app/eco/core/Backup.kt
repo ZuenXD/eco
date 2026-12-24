@@ -40,10 +40,10 @@ fun writeBackup(output: OutputStream, backup: Backup, file: (String) -> File) = 
 fun readBackup(input: InputStream, into: File, maxFile: Long = 500_000_000): Backup {
     try {
         ZipInputStream(input.buffered()).use { zip ->
-            if (zip.nextEntry?.name != "eco.json") throw BadBackupException("No es una copia de Eco")
+            if (zip.nextEntry?.name != "eco.json") throw BadBackupException(t("No es una copia de Eco"))
             val text = ByteArrayOutputStream().also { copyLimited(zip, it, 50_000_000) }.toString("UTF-8")
             val backup = json.decodeFromString(Backup.serializer(), text)
-            if (backup.version != 1) throw BadBackupException("Copia de una versión más nueva de Eco")
+            if (backup.version != 1) throw BadBackupException(t("Copia de una versión más nueva de Eco"))
             val wanted = backup.library.tracks.flatMap { listOfNotNull(it.audioFile, it.coverFile) }.filter(plainFile::matches).toMutableSet()
             while (true) {
                 val name = (zip.nextEntry ?: break).name.removePrefix("files/")
@@ -57,12 +57,12 @@ fun readBackup(input: InputStream, into: File, maxFile: Long = 500_000_000): Bac
     } catch (e: BadBackupException) {
         throw e
     } catch (e: TooLargeException) {
-        throw BadBackupException("La copia contiene un archivo demasiado grande")
+        throw BadBackupException(t("La copia contiene un archivo demasiado grande"))
     } catch (e: IllegalArgumentException) {
-        throw BadBackupException("La copia está dañada")
+        throw BadBackupException(t("La copia está dañada"))
     } catch (e: java.util.zip.ZipException) {
-        throw BadBackupException("La copia está dañada")
+        throw BadBackupException(t("La copia está dañada"))
     } catch (e: java.io.EOFException) {
-        throw BadBackupException("La copia está incompleta")
+        throw BadBackupException(t("La copia está incompleta"))
     }
 }

@@ -3,6 +3,8 @@ package app.eco.ui
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -22,6 +24,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.core.graphics.ColorUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -72,7 +75,9 @@ fun rememberCover(file: File?, small: Boolean = false): Cover? {
 fun CoverImage(file: File?, modifier: Modifier, shape: Shape, small: Boolean = true) {
     val cover = rememberCover(file, small)
     Box(modifier.clip(shape).background(Brush.linearGradient(listOf(Color(0xFF5B2C1B), CardHigh))), Alignment.Center) {
-        if (cover != null) Image(cover.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Icon(Icons.Rounded.GraphicEq, null, Modifier.fillMaxSize(0.42f), tint = Accent.copy(alpha = 0.75f))
+        Crossfade(cover, animationSpec = tween(if (LocalInspectionMode.current) 0 else 220), label = "cover") { c ->
+            if (c != null) Image(c.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            else Box(Modifier.fillMaxSize(), Alignment.Center) { Icon(Icons.Rounded.GraphicEq, null, Modifier.fillMaxSize(0.42f), tint = Accent.copy(alpha = 0.75f)) }
+        }
     }
 }

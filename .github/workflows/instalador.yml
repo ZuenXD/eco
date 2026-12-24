@@ -1,0 +1,21 @@
+name: Instalador en Windows
+# Installs the published version on a real Windows and checks that it opens and plays.
+on:
+  release: { types: [published] }
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  probar:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh release download --pattern "Eco-Setup-*.exe" --output Eco-Setup.exe
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - run: Start-Process -Wait .\Eco-Setup.exe -ArgumentList '/S'
+      - run: |
+          npm install --no-save --prefix desktop/test playwright-core@1
+          node desktop/test/windows.mjs "$env:LOCALAPPDATA\Programs\Eco\Eco.exe" app/src/androidTest/assets pictures
+        timeout-minutes: 5
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pantallas-windows, path: pictures }

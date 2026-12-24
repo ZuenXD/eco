@@ -38,7 +38,7 @@ class Repository(private val dir: File) {
         disk.execute { runCatching { computersFile.save(next) } }
     }
 
-    fun addListening(ms: Long) = updateListening { it.add(ms, System.currentTimeMillis()) }
+    fun addListening(ms: Long, sound: String?) = updateListening { it.add(ms, System.currentTimeMillis(), sound = sound) }
 
     @Synchronized
     fun updateListening(change: (Listening) -> Listening) {
@@ -50,6 +50,7 @@ class Repository(private val dir: File) {
     fun audio(track: Track) = File(dir, track.audioFile)
     fun cover(track: Track) = track.coverFile?.let { File(dir, it) }
     fun print(track: Track) = File(dir, "${track.id}.print")
+    fun wave(track: Track) = File(dir, "${track.id}.wave")
     fun newFile(name: String) = File(dir, name)
 
     @Synchronized
@@ -65,5 +66,6 @@ class Repository(private val dir: File) {
         audio(track).delete()
         cover(track)?.delete()
         print(track).delete()
+        wave(track).delete()
     }
 }

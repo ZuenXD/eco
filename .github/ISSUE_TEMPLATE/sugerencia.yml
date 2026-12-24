@@ -1,0 +1,17 @@
+name: Sugerencia / Suggestion
+description: Una idea para mejorar Eco. / An idea to improve Eco.
+labels: [sugerencia]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: ¿Qué te gustaría que hiciera Eco? / What would you like Eco to do?
+    validations: { required: true }
+  - type: textarea
+    id: why
+    attributes:
+      label: ¿Para qué te serviría? / What would it help you with?
+  - type: input
+    id: version
+    attributes:
+      label: Versión / Version

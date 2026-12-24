@@ -18,6 +18,8 @@ object Hosts {
     /** The TikTok site itself, without its media servers. */
     fun isTikTokSite(url: String): Boolean = hostOf(url)?.let { it == "tiktok.com" || it.endsWith(".tiktok.com") } ?: false
 
+    fun isUpdates(url: String): Boolean = hostOf(url) == "api.github.com"
+
     fun isLyrics(url: String): Boolean = hostOf(url) == "lrclib.net"
 
     /** Host of a plain https address, or null when anything about the address is unusual. */

@@ -33,7 +33,7 @@ class Draft(
 ) {
     /** The audio, once fetched, so that saving after a warning does not download it twice. */
     internal var audio: File? = null
-    internal var print: SoundPrint? = null
+    internal var heard: Heard? = null
 
     /** Removes the working copies when the person closes the card without saving. */
     fun discard() { cover?.delete(); copy?.delete(); audio?.delete() }
@@ -45,7 +45,7 @@ class SoundSaver(private val context: Context, private val repo: Repository, pri
     fun clearLeftovers() { work.deleteRecursively() }
 
     suspend fun fromLink(text: String): Draft = guarded {
-        val url = findTikTokUrl(text) ?: throw SaveException("Aquí no hay ningún enlace de TikTok.")
+        val url = findTikTokUrl(text) ?: throw SaveException(t("Aquí no hay ningún enlace de TikTok."))
         val http = SafeHttp(Hosts::isTikTok)
         val sound = findSound(http, url)
         val id = "tt-${sound.id}"
@@ -55,9 +55,9 @@ class SoundSaver(private val context: Context, private val repo: Repository, pri
     suspend fun fromFile(uri: Uri): Draft = guarded {
         // Only documents handed over by other apps, never a path or this app's own files.
         if (uri.scheme != ContentResolver.SCHEME_CONTENT || uri.authority?.startsWith(context.packageName) == true)
-            throw SaveException("No se puede abrir ese archivo.")
+            throw SaveException(t("No se puede abrir ese archivo."))
         val copy = temp()
-        val input = context.contentResolver.openInputStream(uri) ?: throw SaveException("No se puede abrir ese archivo.")
+        val input = context.contentResolver.openInputStream(uri) ?: throw SaveException(t("No se puede abrir ese archivo."))
         try {
             input.use { i -> copy.outputStream().use { copyLimited(i, it, MAX_FILE) } }
             if (!hasAudio(copy)) throw NoAudioException()
@@ -68,7 +68,7 @@ class SoundSaver(private val context: Context, private val repo: Repository, pri
         val info = readInfo(copy, wantPicture = true)
         val name = displayName(uri)?.substringBeforeLast('.')?.takeIf { n -> n.any { it.isLetter() } && !Regex("[0-9a-f]{16,}.*").matches(n) }
         val id = "f-${sha256(copy).take(24)}"
-        Draft(id, (info.title ?: name ?: "Sonido guardado").take(120), (info.artist ?: "Desde tu móvil").take(120),
+        Draft(id, (info.title ?: name ?: t("Sonido guardado")).take(120), (info.artist ?: t("Desde tu móvil")).take(120),
             info.picture?.let { p -> temp().also { saveSquareCover(p, it) } }, repo.library.value.track(id) != null, copy) { copy }
     }
 
@@ -79,8 +79,8 @@ class SoundSaver(private val context: Context, private val repo: Repository, pri
                 val source = draft.fetchAudio(temp()); val m4a = temp()
                 if (extractAudio(source, m4a)) m4a.also { source.delete() } else source
             }.also { draft.audio = it }
-            val print = draft.print ?: repeats.listen(audio).also { draft.print = it }
-            if (!evenIfRepeated) repeats.find(print)?.let { throw RepeatedException(it) }
+            val heard = draft.heard ?: repeats.listen(audio).also { draft.heard = it }
+            if (!evenIfRepeated) repeats.find(heard.print)?.let { throw RepeatedException(it) }
             val duration = readInfo(audio, wantPicture = false).durationMs
             if (duration <= 0) throw NoAudioException()
             val audioName = "${draft.trackId}.audio"
@@ -88,7 +88,7 @@ class SoundSaver(private val context: Context, private val repo: Repository, pri
             val coverName = draft.cover?.let { c -> "${draft.trackId}.jpg".also { move(c, repo.newFile(it)) } }
             val track = Track(draft.trackId, title.trim().ifEmpty { draft.title }, artist.trim().ifEmpty { draft.artist },
                 audioName, coverName, duration, System.currentTimeMillis())
-            repo.print(track).writeBytes(print.toBytes())
+            repeats.keep(track, heard)
             repo.update { it.add(track) }
         }
         if (playlistId != null) repo.update { it.addToPlaylist(playlistId, draft.trackId) }
@@ -104,7 +104,7 @@ class SoundSaver(private val context: Context, private val repo: Repository, pri
         } catch (e: UnknownHostException) {
             throw e
         } catch (e: BlockedAddressException) {
-            throw SaveException("Ese enlace lleva a una página que no es de TikTok.")
+            throw SaveException(t("Ese enlace lleva a una página que no es de TikTok."))
         } catch (e: IOException) {
             PageResult.Unreadable
         }
@@ -115,9 +115,9 @@ class SoundSaver(private val context: Context, private val repo: Repository, pri
         }
         return when (result) {
             is PageResult.Found -> result.sound
-            PageResult.Unavailable -> throw SaveException("Esa publicación es privada, se ha borrado o TikTok no deja verla.")
-            PageResult.NoSound -> throw SaveException("Esa publicación no tiene música que se pueda guardar.")
-            else -> throw SaveException("TikTok no ha dejado leer esta publicación.", suggestFile = true)
+            PageResult.Unavailable -> throw SaveException(t("Esa publicación es privada, se ha borrado o TikTok no deja verla."))
+            PageResult.NoSound -> throw SaveException(t("Esa publicación no tiene música que se pueda guardar."))
+            else -> throw SaveException(t("TikTok no ha dejado leer esta publicación."), suggestFile = true)
         }
     }
 
@@ -142,7 +142,7 @@ class SoundSaver(private val context: Context, private val repo: Repository, pri
                 continue
             }
         }
-        throw if (silent) NoAudioException() else SaveException("TikTok no ha dejado descargar el audio.", suggestFile = true)
+        throw if (silent) NoAudioException() else SaveException(t("TikTok no ha dejado descargar el audio."), suggestFile = true)
     }
 
     private suspend fun <T> guarded(block: suspend () -> T): T = withContext(Dispatchers.IO) {
@@ -155,13 +155,13 @@ class SoundSaver(private val context: Context, private val repo: Repository, pri
         } catch (e: RepeatedException) {
             throw e
         } catch (e: UnknownHostException) {
-            throw SaveException("Parece que no hay conexión a internet.")
+            throw SaveException(t("Parece que no hay conexión a internet."))
         } catch (e: NoAudioException) {
-            throw SaveException("Ese vídeo no tiene sonido.")
+            throw SaveException(t("Ese vídeo no tiene sonido."))
         } catch (e: TooLargeException) {
-            throw SaveException("Ese archivo es demasiado grande.")
+            throw SaveException(t("Ese archivo es demasiado grande."))
         } catch (e: Exception) {
-            throw SaveException("No se ha podido abrir. Comprueba que sea un vídeo o un audio y que quede espacio en el móvil.")
+            throw SaveException(t("No se ha podido abrir. Comprueba que sea un vídeo o un audio y que quede espacio en el móvil."))
         }
     }
 

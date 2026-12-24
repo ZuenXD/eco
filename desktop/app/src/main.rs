@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use eco_sync::model::{Library, Operation, Years};
+use eco_sync::model::{Library, Operation, Sounds, Years};
+use std::collections::BTreeMap;
 use eco_sync::store::Store;
 use eco_sync::Error;
 use serde::Serialize;
@@ -18,12 +19,17 @@ struct Eco {
 #[serde(rename_all = "camelCase")]
 struct View {
     library: Library,
-    repeated: Vec<String>,
+    originals: BTreeMap<String, String>,
+    waves: BTreeMap<String, String>,
     listening: Years,
+    sounds: Sounds,
     phone: Option<String>,
     last_sync: u64,
     pending: usize,
     music: String,
+    version: &'static str,
+    repo: &'static str,
+    system: String,
 }
 
 fn explain(e: Error) -> String {
@@ -51,14 +57,26 @@ fn view(eco: State<Eco>) -> View {
     for (year, ms) in &s.state.listening {
         *listening.entry(*year).or_default() += ms;
     }
+    let mut sounds = s.state.sounds_elsewhere.clone();
+    for (year, heard) in &s.state.sounds {
+        let all = sounds.entry(*year).or_default();
+        for (id, ms) in heard {
+            *all.entry(id.clone()).or_default() += ms;
+        }
+    }
     View {
         library,
-        repeated: s.state.repeated.clone(),
+        originals: s.state.originals.clone(),
+        waves: s.state.waves.clone(),
         listening,
+        sounds,
         phone: s.state.link.as_ref().map(|l| l.phone.clone()),
         last_sync: s.state.last_sync,
         pending: s.state.pending.len(),
         music: music.to_string_lossy().into(),
+        version: env!("CARGO_PKG_VERSION"),
+        repo: env!("ECO_REPO"),
+        system: std::env::consts::OS.into(),
     }
 }
 
@@ -104,13 +122,39 @@ fn edit(eco: State<Eco>, op: Operation) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn listened(eco: State<Eco>, year: i32, ms: u64) -> Result<(), String> {
+fn listened(eco: State<Eco>, year: i32, ms: u64, sound: String) -> Result<(), String> {
     // The window reports every few seconds; anything longer is a clock jump.
-    eco.store.lock().unwrap().listened(year, ms.min(60_000)).map_err(|_| explain(Error::Disk))
+    eco.store.lock().unwrap().listened(year, ms.min(60_000), &sound).map_err(|_| explain(Error::Disk))
+}
+
+/// Texts in one of the languages shared with the phone, from i18n/strings.
+#[tauri::command]
+fn strings(language: String) -> &'static str {
+    match language.as_str() {
+        "en" => include_str!("../../../i18n/strings/en.json"),
+        "pt" => include_str!("../../../i18n/strings/pt.json"),
+        "fr" => include_str!("../../../i18n/strings/fr.json"),
+        "it" => include_str!("../../../i18n/strings/it.json"),
+        "de" => include_str!("../../../i18n/strings/de.json"),
+        _ => "{}",
+    }
+}
+
+/// Opens one of the project's own pages in the browser, and no other.
+#[tauri::command]
+fn open_page(app: AppHandle, path: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let known = path.strip_prefix("releases/tag/v").is_some_and(|v| v.bytes().all(|b| b.is_ascii_digit() || b == b'.')) || path == "issues/new?template=sugerencia.yml" || path == "issues/new?template=fallo.yml";
+    if !known {
+        return Err(explain(Error::BadAddress));
+    }
+    let version = if path.starts_with("issues") { concat!("&version=", env!("CARGO_PKG_VERSION"), "+(Windows)") } else { "" };
+    app.opener().open_url(format!("https://github.com/{}/{path}{version}", env!("ECO_REPO")), None::<&str>).map_err(|e| e.to_string())
 }
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
@@ -123,7 +167,7 @@ fn main() {
             app.manage(Eco { store: Mutex::new(store), syncing: AtomicBool::new(false) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![view, pair, sync, edit, listened])
+        .invoke_handler(tauri::generate_handler![view, pair, sync, edit, listened, strings, open_page])
         .run(tauri::generate_context!())
         .expect("Eco could not start");
 }

@@ -83,14 +83,14 @@ fn pair_with(address: SocketAddr, code: &str, id: &str, name: &str) -> Result<Li
 
 /// Sends what changed here and copies what is new there. With `search_wifi` the phone is also looked for at new addresses.
 pub fn sync(store: &Mutex<Store>, search_wifi: bool, progress: &dyn Fn(usize, usize)) -> Result<(), Error> {
-    let (link, sent, listening) = {
+    let (link, sent, listening, sounds) = {
         let s = store.lock().unwrap();
-        (s.state.link.clone().ok_or(Error::NotLinked)?, s.state.pending.clone(), s.state.listening.clone())
+        (s.state.link.clone().ok_or(Error::NotLinked)?, s.state.pending.clone(), s.state.listening.clone(), s.state.sounds.clone())
     };
     let phone: Fingerprint = B64.decode(&link.fingerprint).ok().and_then(|f| f.try_into().ok()).ok_or(Error::NotLinked)?;
     let (address, mut client) = reach(&link, phone, search_wifi).ok_or(Error::NotFound)?;
 
-    let ask = serde_json::to_vec(&SyncRequest { ops: &sent, listening: &listening }).map_err(|_| Error::Disk)?;
+    let ask = serde_json::to_vec(&SyncRequest { ops: &sent, listening: &listening, sounds: &sounds }).map_err(|_| Error::Disk)?;
     let (status, body) = client.post("/sync", Some(&link.token), &ask).map_err(|_| Error::Cut)?;
     if status == 401 {
         let mut s = store.lock().unwrap();
@@ -111,7 +111,9 @@ pub fn sync(store: &Mutex<Store>, search_wifi: bool, progress: &dyn Fn(usize, us
             s.library.apply(&op);
         }
         s.state.elsewhere = answer.listening;
-        s.state.repeated = answer.repeated;
+        s.state.originals = answer.originals;
+        s.state.sounds_elsewhere = answer.sounds;
+        s.state.waves = answer.waves;
         s.state.link = Some(Link { phone: answer.phone, address: address.to_string(), ..link.clone() });
         s.save().map_err(|_| Error::Disk)?;
         s.music()
@@ -243,7 +245,7 @@ mod tests {
         assert_eq!(pair(&store, &code(), Some("127.0.0.1:9"), "PC"), Err(Error::NotFound));
         pair(&store, &code().to_lowercase(), at, "PC de prueba").unwrap();
 
-        store.lock().unwrap().listened(2026, 60_000).unwrap();
+        store.lock().unwrap().listened(2026, 60_000, "s1").unwrap();
         sync(&store, false, &|_, _| {}).unwrap();
         let first = store.lock().unwrap().library.tracks[0].clone();
         assert_eq!(fs::read(dir.join("music").join(&first.audio_file)).unwrap(), fs::read(phone.join(&first.audio_file)).unwrap());

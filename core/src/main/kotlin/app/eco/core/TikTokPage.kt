@@ -77,7 +77,7 @@ fun parseTikTokData(json: String): PageResult {
     val caption = item["desc"].text().orEmpty().replace(Regex("""[#@]\S+"""), " ").replace(Regex("""\s+"""), " ").trim()
     return PageResult.Found(TikTokSound(
         id = id,
-        title = (if (!isOriginal) song else caption.ifEmpty { "Sonido original" }).take(120),
+        title = (if (!isOriginal) song else caption.ifEmpty { t("Sonido original") }).take(120),
         artist = ((if (!isOriginal) music["authorName"].text() else null) ?: user?.let { "@$it" } ?: "TikTok").take(120),
         coverUrls = covers,
         videoUrls = videoUrls,

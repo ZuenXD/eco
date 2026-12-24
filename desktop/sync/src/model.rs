@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub type Years = BTreeMap<i32, u64>;
+/// For each year, the time spent on each sound.
+pub type Sounds = BTreeMap<i32, BTreeMap<String, u64>>;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -87,6 +89,7 @@ impl Library {
 pub struct SyncRequest<'a> {
     pub ops: &'a [Operation],
     pub listening: &'a Years,
+    pub sounds: &'a Sounds,
 }
 
 #[derive(Deserialize)]
@@ -96,8 +99,13 @@ pub struct SyncAnswer {
     #[serde(default)]
     pub listening: Years,
     pub files: BTreeMap<String, u64>,
+    /// Each repeated sound with the one it repeats.
     #[serde(default)]
-    pub repeated: Vec<String>,
+    pub originals: BTreeMap<String, String>,
+    #[serde(default)]
+    pub sounds: Sounds,
+    #[serde(default)]
+    pub waves: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]

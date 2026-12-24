@@ -68,6 +68,6 @@ class ExportTest {
     @Test fun listeningAddsUpDevicesOnce() {
         val l = Listening(mapOf(2026 to 60_000L)).withDevice("pc", mapOf(2026 to 120_000L, 2025 to 60_000L)).withDevice("pc", mapOf(2026 to 60_000L))
         assertEquals(3, l.minutes(2026)); assertEquals(listOf(2025 to 1L), l.earlier(2026))
-        assertEquals(mapOf(2026 to 60_000L), l.without("pc")); assertEquals(l, l.merge(l))
+        assertEquals(mapOf(2026 to 60_000L), l.without("pc").allTotals()); assertEquals(l, l.merge(l))
     }
 }

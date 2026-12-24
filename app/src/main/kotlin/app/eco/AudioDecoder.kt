@@ -5,15 +5,32 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import app.eco.core.SoundPrint
+import app.eco.core.waveform
 import java.io.File
 import java.io.IOException
 import java.nio.ByteOrder
 
-/** Fingerprint of the first three minutes of [file], or null when Android cannot decode it. */
-fun soundPrint(file: File): SoundPrint? = runCatching { SoundPrint.of(decode(file, SoundPrint.RATE, SoundPrint.RATE * 180)) }.getOrNull()
+/** What Eco learns from listening to a sound: its fingerprint, from the first three minutes, and its picture. */
+class Heard(val print: SoundPrint, val wave: ByteArray)
 
-/** Decodes to mono at [rate], averaging the samples that fall together. */
-private fun decode(file: File, rate: Int, limit: Int): FloatArray {
+/** Empty when Android cannot decode [file]. */
+fun listenTo(file: File): Heard = runCatching {
+    val levels = FloatArrayList()
+    val samples = decode(file, SoundPrint.RATE, SoundPrint.RATE * 180, levels)
+    Heard(SoundPrint.of(samples), waveform(levels.toArray()))
+}.getOrElse { Heard(SoundPrint(IntArray(0)), ByteArray(0)) }
+
+private class FloatArrayList {
+    private var data = FloatArray(1024); private var size = 0
+    fun add(v: Float) { if (size == data.size) data = data.copyOf(size * 2); data[size++] = v }
+    fun toArray() = data.copyOf(size)
+}
+
+/** Twenty minutes are enough for a picture; whatever comes after is left out. */
+private const val WAVE_LIMIT_US = 20 * 60 * 1_000_000L
+
+/** Decodes to mono at [rate], averaging the samples that fall together, up to [limit]; [levels] gets the loudness every 50 ms of it all. */
+private fun decode(file: File, rate: Int, limit: Int, levels: FloatArrayList): FloatArray {
     val extractor = MediaExtractor()
     var codec: MediaCodec? = null
     try {
@@ -31,10 +48,11 @@ private fun decode(file: File, rate: Int, limit: Int): FloatArray {
         val info = MediaCodec.BufferInfo()
         var fed = false; var idle = 0
         var block = FloatArray(0); var shorts = ShortArray(0)
-        while (size < limit) {
+        var square = 0.0; var inLevel = 0; val perLevel = rate / 20
+        while (true) {
             if (!fed) codec.dequeueInputBuffer(5_000).takeIf { it >= 0 }?.let { i ->
                 val n = extractor.readSampleData(codec.getInputBuffer(i)!!, 0)
-                if (n < 0) { codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); fed = true }
+                if (n < 0 || extractor.sampleTime > WAVE_LIMIT_US) { codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); fed = true }
                 else { codec.queueInputBuffer(i, 0, n, extractor.sampleTime, 0); extractor.advance() }
             }
             val i = codec.dequeueOutputBuffer(info, 5_000)
@@ -57,8 +75,10 @@ private fun decode(file: File, rate: Int, limit: Int): FloatArray {
                 sum += v / channels; count++; phase += rate
                 if (phase >= from) {
                     phase -= from
-                    if (size == out.size) out = out.copyOf(out.size * 2)
-                    if (size < limit) out[size++] = sum / count
+                    val sample = sum / count
+                    if (size < limit) { if (size == out.size) out = out.copyOf(out.size * 2); out[size++] = sample }
+                    square += sample * sample
+                    if (++inLevel == perLevel) { levels.add(kotlin.math.sqrt(square / perLevel).toFloat()); square = 0.0; inLevel = 0 }
                     sum = 0f; count = 0
                 }
             }

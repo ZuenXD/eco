@@ -6,7 +6,7 @@ const { listen } = window.__TAURI__.event;
 const $ = (id) => document.getElementById(id);
 const audio = $("audio");
 
-let view = { library: { tracks: [], playlists: [] }, repeated: [], listening: {}, phone: null, lastSync: 0, pending: 0, music: "" };
+let view = { library: { tracks: [], playlists: [] }, originals: {}, waves: {}, listening: {}, sounds: {}, phone: null, lastSync: 0, pending: 0, music: "", version: "", repo: "" };
 let place = { name: "home" };
 let query = "";
 let busy = null; // text while the phone is being contacted
@@ -36,13 +36,29 @@ function icon(name) {
 }
 const button = (name, label, click, cls = "icon") => el("button", { className: cls, "aria-label": label, title: label, on: { click } }, icon(name));
 const time = (ms) => { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
-const count = (n) => (n === 1 ? "1 sonido" : n + " sonidos");
-const minutes = (ms) => { const n = Math.floor((ms || 0) / 60000); return n.toLocaleString("es-ES", { useGrouping: "always" }) + (n === 1 ? " minuto" : " minutos"); };
+
+// Texts are written in Spanish and looked up in the same files as the phone's (i18n/strings).
+const languages = { es: "Español", en: "English", pt: "Português", fr: "Français", it: "Italiano", de: "Deutsch" };
+let language = "es", table = {};
+async function useLanguage() {
+  const chosen = localStorage.getItem("language"), system = navigator.language.slice(0, 2).toLowerCase();
+  language = languages[chosen] ? chosen : languages[system] ? system : "en";
+  table = JSON.parse(await invoke("strings", { language }));
+  document.documentElement.lang = language;
+}
+const t = (text, ...values) => (table[text] ?? text).replace(/\{(\d)\}/g, (m, i) => values[i] ?? m);
+const tn = (one, many, n) => t(n === 1 ? one : many, number(n));
+const number = (n) => n.toLocaleString(language, { useGrouping: "always" });
+const count = (n) => tn("{0} sonido", "{0} sonidos", n);
+const minutes = (ms) => tn("{0} minuto", "{0} minutos", Math.floor((ms || 0) / 60000));
+const times = (n) => tn("{0} vez", "unas {0} veces", n);
+const heardFor = (h) => (h.ms < 60000 ? "" : minutes(h.ms) + " · ") + times(Math.max(1, Math.floor(h.ms / Math.max(1000, h.track.durationMs))));
+const notArtists = () => ["TikTok", "Desde tu móvil", t("Desde tu móvil")];
 const plain = (s) => s.normalize("NFD").replace(/\p{Mn}+/gu, "").toLowerCase();
-const track = (id) => view.library.tracks.find((t) => t.id === id);
+const track = (id) => view.library.tracks.find((song) => song.id === id);
 const playlist = (id) => view.library.playlists.find((p) => p.id === id);
 const tracksOf = (p) => p.trackIds.map(track).filter(Boolean);
-const favorites = () => view.library.tracks.filter((t) => t.favorite);
+const favorites = () => view.library.tracks.filter((song) => song.favorite);
 const fileUrl = (name) => convertFileSrc(view.music + (view.music.includes("\\") ? "\\" : "/") + name);
 
 let toastTimer;
@@ -53,23 +69,23 @@ function toast(text) {
   toastTimer = setTimeout(() => ($("toast").hidden = true), 5000);
 }
 
-function cover(t, symbol = "wave", cls = "") {
+function cover(song, symbol = "wave", cls = "") {
   const box = el("span", { className: "cover " + cls });
-  if (t && t.coverFile) box.append(el("img", { src: fileUrl(t.coverFile), alt: "", loading: "lazy", on: { error: (e) => e.target.replaceWith(icon("wave")) } }));
+  if (song && song.coverFile) box.append(el("img", { src: fileUrl(song.coverFile), alt: "", loading: "lazy", on: { error: (e) => e.target.replaceWith(icon("wave")) } }));
   else box.append(icon(symbol));
   return box;
 }
 
 /** Dark tone of a cover, for the background behind it. */
 const tints = new Map();
-async function tint(t) {
-  if (!t || !t.coverFile) return "#5b2c1b";
-  if (tints.has(t.id)) return tints.get(t.id);
+async function tint(song) {
+  if (!song || !song.coverFile) return "#5b2c1b";
+  if (tints.has(song.id)) return tints.get(song.id);
   let color = "#5b2c1b";
   try {
     const img = new Image();
     img.crossOrigin = "anonymous";
-    img.src = fileUrl(t.coverFile);
+    img.src = fileUrl(song.coverFile);
     await img.decode();
     const c = el("canvas", { width: 16, height: 16 }).getContext("2d", { willReadFrequently: true });
     c.drawImage(img, 0, 0, 16, 16);
@@ -82,7 +98,7 @@ async function tint(t) {
     const top = Math.max(r, g, b) / w || 1, f = Math.min(1, 115 / top);
     color = `rgb(${Math.round((r / w) * f)} ${Math.round((g / w) * f)} ${Math.round((b / w) * f)})`;
   } catch { /* keep the usual tone */ }
-  tints.set(t.id, color);
+  tints.set(song.id, color);
   return color;
 }
 
@@ -95,17 +111,17 @@ async function load() {
 }
 
 async function edit(op) {
-  try { await invoke("edit", { op }); } catch (e) { toast(e); }
+  try { await invoke("edit", { op }); } catch (e) { toast(t(String(e))); }
   await load();
   quietSync();
 }
 
 async function syncNow(search) {
   if (busy) return;
-  busy = "Buscando el móvil…";
+  busy = t("Buscando el móvil…");
   drawSide();
-  try { await invoke("sync", { search }); if (search) toast("Todo al día."); }
-  catch (e) { if (search || String(e).includes("desvinculado")) toast(e); }
+  try { await invoke("sync", { search }); if (search) toast(t("Todo al día.")); }
+  catch (e) { if (search || String(e).includes("desvinculado")) toast(t(String(e))); }
   busy = null;
   await load();
 }
@@ -116,13 +132,13 @@ function quietSync() {
   if (!view.phone || busy || document.hidden || Date.now() - lastTry < 5000) return;
   if (!view.pending && Date.now() - view.lastSync < 60000) return;
   lastTry = Date.now();
-  invoke("sync", { search: false }).then(load, (e) => { if (String(e).includes("desvinculado")) { toast(e); load(); } });
+  invoke("sync", { search: false }).then(load, (e) => { if (String(e).includes("desvinculado")) { toast(t(String(e))); load(); } });
 }
 setInterval(quietSync, 10000);
 
 listen("progress", ({ payload: [done, total] }) => {
   if (!total) return;
-  busy = done < total ? `Copiando ${done + 1} de ${total}…` : null;
+  busy = done < total ? t("Copiando {0} de {1}…", done + 1, total) : null;
   if (busy || done === total) drawSide();
   const bar = document.querySelector(".bar i");
   if (bar) bar.style.width = (100 * done) / total + "%";
@@ -148,12 +164,15 @@ function arrange(first) {
   at = 0;
 }
 function start() {
-  const t = track(current());
-  if (!t) return;
-  audio.src = fileUrl(t.audioFile);
+  const song = track(current());
+  if (!song) return;
+  // What was heard so far belongs to the sound before this one.
+  report();
+  playingId = song.id;
+  audio.src = fileUrl(song.audioFile);
   audio.play().catch(() => {});
   if ("mediaSession" in navigator)
-    navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist, album: "Eco", artwork: t.coverFile ? [{ src: fileUrl(t.coverFile), sizes: "640x640", type: "image/jpeg" }] : [] });
+    navigator.mediaSession.metadata = new MediaMetadata({ title: song.title, artist: song.artist, album: "Eco", artwork: song.coverFile ? [{ src: fileUrl(song.coverFile), sizes: "640x640", type: "image/jpeg" }] : [] });
   draw();
 }
 function step(by, wanted = true) {
@@ -171,9 +190,10 @@ function step(by, wanted = true) {
 function toggle() { if (audio.src) { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); } }
 
 audio.addEventListener("ended", () => { if (repeat === "one") { audio.currentTime = 0; audio.play(); } else step(1, false); });
-audio.addEventListener("error", () => { if (audio.src && current()) { audio.pause(); drawPlayer(); toast("No se ha podido reproducir este sonido."); } });
-for (const e of ["play", "pause"]) audio.addEventListener(e, () => { drawPlayer(); markPlaying(); });
+audio.addEventListener("error", () => { if (audio.src && current()) { audio.pause(); drawPlayer(); toast(t("No se ha podido reproducir este sonido.")); } });
+for (const e of ["play", "pause"]) audio.addEventListener(e, () => { drawPlayer(); markPlaying(); drawWave(); });
 audio.addEventListener("timeupdate", drawTime);
+audio.addEventListener("seeked", () => drawWave());
 audio.addEventListener("loadedmetadata", drawTime);
 
 if ("mediaSession" in navigator) {
@@ -183,17 +203,20 @@ if ("mediaSession" in navigator) {
 }
 
 // Counts real listening time and hands it over every few seconds.
-let heard = 0, since = null;
+let heard = 0, since = null, playingId = null;
 const mark = () => { const now = performance.now(); if (since !== null) heard += now - since; since = audio.paused || audio.ended || audio.readyState < 3 ? null : now; };
 for (const e of ["playing", "pause", "waiting", "ended", "emptied"]) audio.addEventListener(e, mark);
 function report() {
   mark();
   const ms = Math.round(heard);
-  if (ms < 1000) return;
+  if (ms < 300) return;
   heard -= ms;
-  const year = new Date().getFullYear();
+  const year = new Date().getFullYear(), sound = playingId;
+  if (!sound) return;
   view.listening[year] = (view.listening[year] || 0) + ms;
-  invoke("listened", { year, ms }).catch(() => {});
+  const heardNow = (view.sounds[year] ??= {});
+  heardNow[sound] = (heardNow[sound] || 0) + ms;
+  invoke("listened", { year, ms, sound }).catch(() => {});
   if (place.name === "time") drawPage();
 }
 setInterval(report, 15000);
@@ -202,7 +225,13 @@ window.addEventListener("pagehide", report);
 
 // ---- drawing
 
-function go(next) { place = next; closeMenu(); draw(); $("page").scrollTop = 0; }
+function go(next) {
+  const same = next.name === place.name && next.id === place.id;
+  place = next; closeMenu(); draw(); $("page").scrollTop = 0;
+  if (same || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const from = next.name === "list" ? "translateX(28px)" : next.name === "time" || next.name === "settings" || next.name === "story" ? "scale(.96)" : "translateY(14px)";
+  for (const part of $("page").children) part.animate([{ opacity: 0, transform: from }, { opacity: 1, transform: "none" }], { duration: 280, easing: "cubic-bezier(.2,.7,.2,1)" });
+}
 function draw() { drawSide(); drawPage(); drawPlayer(); drawLyrics(); }
 
 function drawSide() {
@@ -210,22 +239,23 @@ function drawSide() {
   const row = (id, name, n, picture) => el("button", { className: "list", "aria-current": place.name === "list" && place.id === id ? "page" : null, on: { click: () => go({ name: "list", id }) } },
     picture, el("span", { className: "text" }, el("b", { className: "cut", text: name }), el("span", { text: count(n) })));
   const ago = () => {
-    if (!view.lastSync) return "Sin sincronizar todavía";
+    if (!view.lastSync) return t("Sin sincronizar todavía");
     const m = Math.floor((Date.now() - view.lastSync) / 60000);
-    return m < 1 ? "Al día" : m < 60 ? `Al día hace ${m} min` : m < 1440 ? `Al día hace ${Math.floor(m / 60)} h` : "Al día el " + new Date(view.lastSync).toLocaleDateString("es-ES");
+    return m < 1 ? t("Al día") : m < 60 ? t("Al día hace {0} min", m) : m < 1440 ? t("Al día hace {0} h", Math.floor(m / 60)) : t("Al día el {0}", new Date(view.lastSync).toLocaleDateString(language));
   };
   $("side").replaceChildren(...[
     el("div", { className: "brand" }, icon("logo"), "Eco"),
-    nav("home", "home", "Inicio"), nav("search", "search", "Buscar"), nav("time", "bars", "Tu tiempo de escucha"),
-    el("div", { className: "side-title", text: "Tu biblioteca" }),
-    row("favorites", "Favoritos", favorites().length, cover(null, "heart", "tile")),
-    row("all", "Todos los sonidos", view.library.tracks.length, cover(null, "wave", "tile")),
-    ...view.library.playlists.slice().reverse().map((p) => { const t = tracksOf(p); return row(p.id, p.name, t.length, cover(t[0])); }),
-    view.phone && el("button", { className: "nav", on: { click: () => askName("Nueva playlist", "", "Crear", (name) => edit({ type: "createPlaylist", id: crypto.randomUUID(), name })) } }, icon("plus"), el("span", { text: "Crear playlist" })),
+    nav("home", "home", t("Inicio")), nav("search", "search", t("Buscar")), nav("time", "bars", t("Tu tiempo de escucha")), nav("settings", "gear", t("Ajustes")),
+    el("div", { className: "side-title", text: t("Tu biblioteca") }),
+    row("favorites", t("Favoritos"), favorites().length, cover(null, "heart", "tile")),
+    row("all", t("Todos los sonidos"), view.library.tracks.length, cover(null, "wave", "tile")),
+    repeatedTracks().length > 0 && row("repeated", t("Audios repetidos"), repeatedTracks().length, cover(null, "copy", "tile")),
+    ...view.library.playlists.slice().reverse().map((p) => { const song = tracksOf(p); return row(p.id, p.name, song.length, cover(song[0])); }),
+    view.phone && el("button", { className: "nav", on: { click: () => askName(t("Nueva playlist"), "", t("Crear"), (name) => edit({ type: "createPlaylist", id: crypto.randomUUID(), name })) } }, icon("plus"), el("span", { text: t("Crear playlist") })),
     el("div", { className: "phone" },
-      el("div", { className: "text" }, el("b", { className: "cut", text: view.phone || "Móvil sin conectar" }), el("span", { className: "muted", text: busy || (view.phone ? ago() : "") })),
-      view.phone ? button("sync", "Sincronizar con el móvil", () => syncNow(true)) : null,
-      view.phone ? button("more", "Opciones del móvil", (e) => openMenu(e, [["Conectar otro móvil o escribir un código nuevo", () => go({ name: "link" })]])) : null)].filter(Boolean));
+      el("div", { className: "text" }, el("b", { className: "cut", text: view.phone || t("Móvil sin conectar") }), el("span", { className: "muted", text: busy || (view.phone ? ago() : "") })),
+      view.phone ? button("sync", t("Sincronizar con el móvil"), () => syncNow(true)) : null,
+      null)].filter(Boolean));
 }
 
 function drawPage() {
@@ -236,22 +266,22 @@ function drawPage() {
     return;
   }
   page.dataset.name = place.name;
-  const draws = { home: homePage, search: searchPage, list: listPage, time: timePage, link: linkPage };
-  const name = view.phone || view.library.tracks.length ? place.name : "link";
+  const draws = { home: homePage, search: searchPage, list: listPage, time: timePage, link: linkPage, settings: settingsPage };
+  const name = view.phone || view.library.tracks.length || place.name === "settings" ? place.name : "link";
   page.dataset.name = name;
   page.replaceChildren(...[draws[name]()].flat());
   if (name === "search") { results(); page.querySelector("input").focus(); }
 }
 
 function rows(tracks, from) {
-  const ids = tracks.map((t) => t.id);
-  return tracks.map((t) => el("div", { className: "row", "data-id": t.id, on: { contextmenu: (e) => { e.preventDefault(); trackMenu(e, t, from); }, click: (e) => { if (!e.target.closest("button")) play(ids, t.id); } } },
-    cover(t),
-    el("button", { className: "open", on: { click: () => play(ids, t.id) } }, el("b", { className: "cut", text: t.title }), el("span", { className: "artist cut", text: t.artist }), view.repeated.includes(t.id) && el("span", { className: "repeated", text: "Audio repetido" })),
-    heart(t), el("time", { text: time(t.durationMs) }), button("more", "Opciones de " + t.title, (e) => trackMenu(e, t, from))));
+  const ids = tracks.map((song) => song.id);
+  return tracks.map((song) => el("div", { className: "row", "data-id": song.id, on: { contextmenu: (e) => { e.preventDefault(); trackMenu(e, song, from); }, click: (e) => { if (!e.target.closest("button")) play(ids, song.id); } } },
+    cover(song),
+    el("button", { className: "open", on: { click: () => play(ids, song.id) } }, el("b", { className: "cut", text: song.title }), el("span", { className: "artist cut", text: song.artist }), repeatNote(song.id) && el("span", { className: "repeated cut", text: repeatNote(song.id) })),
+    heart(song), el("time", { text: time(song.durationMs) }), button("more", t("Opciones de {0}", song.title), (e) => trackMenu(e, song, from))));
 }
-function heart(t) {
-  return button(t.favorite ? "heart" : "heart-line", t.favorite ? "Quitar de favoritos" : "Añadir a favoritos", () => edit({ type: "favorite", trackId: t.id, value: !t.favorite }), "icon" + (t.favorite ? " on" : ""));
+function heart(song) {
+  return button(song.favorite ? "heart" : "heart-line", song.favorite ? t("Quitar de favoritos") : t("Añadir a favoritos"), () => edit({ type: "favorite", trackId: song.id, value: !song.favorite }), "icon" + (song.favorite ? " on" : ""));
 }
 function markPlaying() { document.querySelectorAll(".row").forEach((r) => r.classList.toggle("playing", r.dataset.id === current())); }
 
@@ -260,96 +290,157 @@ function homePage() {
   const quick = (id, name, picture) => el("button", { on: { click: () => go({ name: "list", id }) } }, picture, el("span", { className: "cut", text: name }));
   setTimeout(markPlaying);
   return el("div", { className: "pad" },
-    el("h1", { text: h >= 6 && h < 13 ? "Buenos días" : h >= 13 && h < 21 ? "Buenas tardes" : "Buenas noches" }),
-    el("div", { className: "quick" }, quick("favorites", "Favoritos", cover(null, "heart", "tile")), quick("all", "Todos", cover(null, "wave", "tile")),
+    el("h1", { text: h >= 6 && h < 13 ? t("Buenos días") : h >= 13 && h < 21 ? t("Buenas tardes") : t("Buenas noches") }),
+    el("div", { className: "quick" }, quick("favorites", t("Favoritos"), cover(null, "heart", "tile")), quick("all", t("Todos"), cover(null, "wave", "tile")),
       ...view.library.playlists.slice(-4).reverse().map((p) => quick(p.id, p.name, cover(tracksOf(p)[0])))),
-    all.length ? el("h2", { text: "Añadidos hace poco" }) : el("p", { className: "muted", text: busy || "Todavía no hay sonidos. Guarda alguno en el móvil y sincroniza." }),
-    el("div", { className: "shelf" }, ...all.slice(0, 10).map((t) => el("button", { on: { click: () => play(all.map((x) => x.id), t.id) } }, cover(t), el("b", { className: "cut", text: t.title }), el("span", { className: "cut", text: t.artist })))),
-    all.length && el("h2", { text: "Tus sonidos" }), el("div", { className: "rows" }, ...rows(all)));
+    all.length ? el("h2", { text: t("Añadidos hace poco") }) : el("p", { className: "muted", text: busy || t("Todavía no hay sonidos. Guarda alguno en el móvil y sincroniza.") }),
+    el("div", { className: "shelf" }, ...all.slice(0, 10).map((song) => el("button", { on: { click: () => play(all.map((x) => x.id), song.id) } }, cover(song), el("b", { className: "cut", text: song.title }), el("span", { className: "cut", text: song.artist })))),
+    all.length && el("h2", { text: t("Tus sonidos") }), el("div", { className: "rows" }, ...rows(all)));
 }
 
 function searchPage() {
-  return el("div", { className: "pad" }, el("h1", { text: "Buscar" }),
-    el("input", { className: "field", type: "search", placeholder: "Título o artista", value: query, "aria-label": "Buscar", style: "margin:18px 0", on: { input: (e) => { query = e.target.value; results(); } } }),
+  return el("div", { className: "pad" }, el("h1", { text: t("Buscar") }),
+    el("input", { className: "field", type: "search", placeholder: t("Título o artista"), value: query, "aria-label": t("Buscar"), style: "margin:18px 0", on: { input: (e) => { query = e.target.value; results(); } } }),
     el("div", { className: "rows", id: "results" }));
 }
 function results() {
   const words = plain(query).split(/\s+/).filter(Boolean);
-  const found = words.length ? view.library.tracks.filter((t) => { const text = plain(t.title + " " + t.artist); return words.every((w) => text.includes(w)); }) : [];
-  $("results").replaceChildren(...(found.length ? rows(found) : [el("p", { className: "muted", text: words.length ? `Nada con «${query.trim()}».` : "Escribe parte del título o del artista." })]));
+  const found = words.length ? view.library.tracks.filter((song) => { const text = plain(song.title + " " + song.artist); return words.every((w) => text.includes(w)); }) : [];
+  $("results").replaceChildren(...(found.length ? rows(found) : [el("p", { className: "muted", text: words.length ? t("Nada con «{0}»", query.trim()) : t("Escribe parte del título o del artista.") })]));
   markPlaying();
 }
 
 function listPage() {
   const p = playlist(place.id);
-  const special = { all: ["Todos los sonidos", view.library.tracks, "wave"], favorites: ["Favoritos", favorites(), "heart"] }[place.id];
+  const special = { all: [t("Todos los sonidos"), view.library.tracks, "wave"], favorites: [t("Favoritos"), favorites(), "heart"], repeated: [t("Audios repetidos"), repeatedTracks(), "copy"] }[place.id];
   if (!p && !special) { place = { name: "home" }; return homePage(); }
   const [name, tracks, symbol] = special || [p.name, tracksOf(p), "wave"];
-  const ids = tracks.map((t) => t.id), here = !audio.paused && ids.includes(current());
+  const ids = tracks.map((song) => song.id), here = !audio.paused && ids.includes(current());
   const head = el("div", { className: "head" }, special ? cover(null, symbol, "tile") : cover(tracks[0]),
-    el("div", {}, el("h1", { text: name }), el("p", { className: "muted", text: count(tracks.length) + " · " + time(tracks.reduce((n, t) => n + t.durationMs, 0)) })));
+    el("div", {}, el("h1", { text: name }), el("p", { className: "muted", text: count(tracks.length) + " · " + time(tracks.reduce((n, song) => n + song.durationMs, 0)) })));
   if (!special) tint(tracks[0]).then((c) => head.style.setProperty("--tint", c));
   setTimeout(markPlaying);
   return [head,
     el("div", { className: "tools" },
-      tracks.length && button(here ? "pause" : "play", here ? "Pausar" : "Reproducir", () => (here ? toggle() : play(ids, shuffle ? undefined : ids[0])), "play big"),
-      tracks.length && button("shuffle", "Reproducir en aleatorio", () => play(ids, undefined, true)),
-      p && button("edit", "Cambiar nombre", () => askName("Cambiar nombre", p.name, "Guardar", (n) => edit({ type: "renamePlaylist", id: p.id, name: n }))),
-      p && button("delete", "Eliminar playlist", () => ask(`¿Eliminar «${p.name}»?`, "Los sonidos seguirán en tu biblioteca. También se eliminará en el móvil.", "Eliminar", () => { go({ name: "home" }); edit({ type: "deletePlaylist", id: p.id }); }))),
-    el("div", { className: "rows in" }, ...(tracks.length ? rows(tracks, p) : [el("p", { className: "muted", text: place.id === "favorites" ? "Toca el corazón de un sonido para verlo aquí." : "Aquí no hay nada todavía. En las opciones de un sonido, elige una playlist." })]))];
+      tracks.length && button(here ? "pause" : "play", here ? t("Pausar") : t("Reproducir"), () => (here ? toggle() : play(ids, shuffle ? undefined : ids[0])), "play big"),
+      tracks.length && button("shuffle", t("Reproducir en aleatorio"), () => play(ids, undefined, true)),
+      p && button("edit", t("Cambiar nombre"), () => askName(t("Cambiar nombre"), p.name, t("Guardar"), (n) => edit({ type: "renamePlaylist", id: p.id, name: n }))),
+      p && button("delete", t("Eliminar playlist"), () => ask(t("¿Eliminar «{0}»?", p.name), t("Los sonidos seguirán en tu biblioteca. También se eliminará en el móvil."), t("Eliminar"), () => { go({ name: "home" }); edit({ type: "deletePlaylist", id: p.id }); }))),
+    el("div", { className: "rows in" }, ...(tracks.length ? rows(tracks, p) : [el("p", { className: "muted", text: place.id === "favorites" ? t("Toca el corazón de un sonido para verlo aquí.") : place.id === "repeated" ? t("No tienes audios repetidos.") : t("Aquí no hay nada todavía. En las opciones de un sonido, elige una playlist.") })]))];
+}
+
+/** For both a copy and its original, so that each points to the other. */
+function repeatNote(id) {
+  const original = track(view.originals[id]);
+  if (original) return t("Audio repetido · igual que «{0}»", original.title);
+  const copies = Object.entries(view.originals).filter(([copy, of]) => of === id && track(copy)).length;
+  return copies ? tn("Audio repetido · tiene {0} copia", "Audio repetido · tiene {0} copias", copies) : null;
+}
+function repeatedTracks() {
+  const groups = {};
+  for (const [copy, original] of Object.entries(view.originals)) (groups[original] ??= [original]).push(copy);
+  return Object.values(groups).flat().map(track).filter(Boolean);
+}
+
+/** The year at a glance: same rules as YearSummary.kt on the phone. */
+function summaryOf(year) {
+  const all = Object.entries(view.sounds[year] || {}).map(([id, ms]) => ({ track: track(id), ms })).filter((h) => h.track && h.ms >= 5000).sort((a, b) => b.ms - a.ms);
+  const artists = {};
+  for (const h of all) if (!notArtists().includes(h.track.artist)) artists[h.track.artist] = (artists[h.track.artist] || 0) + h.ms;
+  return { top: all.slice(0, 5), artist: Object.entries(artists).sort((a, b) => b[1] - a[1])[0], saved: view.library.tracks.filter((x) => x.addedAt > 0 && new Date(x.addedAt).getFullYear() === year).length };
 }
 
 function timePage() {
-  const year = new Date().getFullYear();
-  const earlier = Object.keys(view.listening).map(Number).filter((y) => y !== year).sort((a, b) => b - a);
-  return el("div", { className: "time" }, el("p", { text: "Tu tiempo de escucha" }), el("div", { className: "year", text: year }), el("div", { className: "minutes", text: minutes(view.listening[year]) }),
-    earlier.length && el("dl", {}, ...earlier.flatMap((y) => [el("dt", { text: y }), el("dd", { text: minutes(view.listening[y]) })])),
-    el("p", { className: "muted", style: "margin-top:34px", text: "Suma lo que escuchas en el móvil y en este ordenador." }));
+  const now = new Date().getFullYear(), year = place.year || now;
+  const others = [...new Set([now, ...Object.keys(view.listening).map(Number)])].filter((y) => y !== year).sort((a, b) => b - a);
+  const s = summaryOf(year), ids = s.top.map((h) => h.track.id);
+  const box = el("div", { className: "time" }, el("p", { text: t("Tu tiempo de escucha") }), el("div", { className: "year", text: year }), el("div", { className: "minutes", text: minutes(view.listening[year]) }),
+    s.top.length ? el("div", { className: "summary" },
+      el("section", {}, el("h2", { text: t("Lo más escuchado") }), ...s.top.map((h, i) => el("button", { className: "heard", on: { click: () => play(ids, h.track.id, false) } }, el("b", { className: "rank", text: i + 1 }), cover(h.track), el("span", { className: "text" }, el("b", { className: "cut", text: h.track.title }), el("span", { text: heardFor(h) }))))),
+      el("section", { className: "facts" },
+        el("div", {}, el("p", { text: t("Tu sonido del año") }), cover(s.top[0].track), el("strong", { className: "cut", text: s.top[0].track.title })),
+        s.artist && el("div", {}, el("p", { text: t("Tu artista del año") }), el("strong", { className: "cut", text: s.artist[0] }), el("span", { text: minutes(s.artist[1]) })),
+        el("div", {}, el("p", { text: tn("Has guardado {0} sonido este año.", "Has guardado {0} sonidos este año.", s.saved) }))))
+      : el("p", { className: "muted", style: "margin-top:18px", text: t("Aquí saldrán tus sonidos más escuchados en cuanto pongas alguno.") }),
+    others.length > 0 && el("div", { className: "years" }, ...others.map((y) => el("button", { on: { click: () => go({ name: "time", year: y === now ? undefined : y }) } }, el("b", { text: y }), el("span", { text: minutes(view.listening[y]) })))),
+    el("p", { className: "muted", style: "margin-top:28px", text: t("Suma lo que escuchas en el móvil y en este ordenador.") }));
+  if (s.top.length) tint(s.top[0].track).then((c) => box.style.setProperty("--tint", c));
+  return box;
+}
+
+let update = null; // null, "checking", "latest", "failed" or the release found
+async function checkUpdates() {
+  update = "checking"; drawPage();
+  try {
+    const answer = await fetch(`https://api.github.com/repos/${view.repo}/releases/latest`, { headers: { Accept: "application/vnd.github+json" }, cache: "no-store" });
+    const release = await answer.json(), version = /^v?(\d{1,4}(?:\.\d{1,4}){0,3})$/.exec(release.tag_name || "")?.[1];
+    if (!answer.ok || !version) throw 0;
+    const newer = version.localeCompare(view.version.replace(/\.0$/, ""), "en", { numeric: true }) > 0 && version !== view.version;
+    update = newer ? { version, notes: String(release.body || "").slice(0, 2000) } : "latest";
+  } catch { update = "failed"; }
+  if (place.name === "settings") drawPage();
+}
+
+function settingsPage() {
+  const version = view.version.replace(/\.0$/, "");
+  const chosen = localStorage.getItem("language");
+  const pick = el("select", { className: "field", "aria-label": t("Idioma"), on: { change: async (e) => { if (e.target.value) localStorage.setItem("language", e.target.value); else localStorage.removeItem("language"); await useLanguage(); paintLabels(); draw(); } } },
+    el("option", { value: "", text: t("Automático (el del ordenador)"), selected: !languages[chosen] }), ...Object.entries(languages).map(([code, name]) => el("option", { value: code, textContent: name, selected: chosen === code })));
+  const state = update === "checking" ? t("Buscando…") : update === "latest" ? t("Ya tienes la última versión, la {0}", version) : update === "failed" ? t("No se ha podido comprobar. Inténtalo más tarde.") : update ? t("Hay una versión nueva: {0}", update.version) : t("Tienes la versión {0}", version);
+  const open = (path) => invoke("open_page", { path }).catch((e) => toast(t(String(e))));
+  return el("div", { className: "pad settings" }, el("h1", { text: t("Ajustes") }),
+    el("section", {}, el("h2", { text: t("Idioma") }), pick),
+    el("section", {}, el("h2", { text: t("Tu móvil") }), el("p", { className: "muted", text: view.phone ? t("Conectado con {0}", view.phone) : t("Móvil sin conectar") }), el("button", { className: "plain", text: t("Escribir un código nuevo"), on: { click: () => go({ name: "link" }) } })),
+    el("section", {}, el("h2", { text: t("Actualizaciones") }), el("p", { className: "muted", role: "status", text: state }),
+      update?.version && el("p", { className: "notes", textContent: update.notes }),
+      update?.version ? el("button", { className: "primary", text: t("Ver y descargar"), on: { click: () => open("releases/tag/v" + update.version) } }) : el("button", { className: "plain", disabled: update === "checking", text: t("Buscar actualizaciones"), on: { click: checkUpdates } })),
+    el("section", {}, el("h2", { text: t("Sugerencias") }), el("p", { className: "muted", text: t("Se abrirá la página de Eco en GitHub, donde hace falta una cuenta gratuita. Lo que escribas allí será público.") }),
+      el("button", { className: "plain", text: t("Tengo una idea"), on: { click: () => open("issues/new?template=sugerencia.yml") } }), el("button", { className: "plain", text: t("Algo no funciona"), on: { click: () => open("issues/new?template=fallo.yml") } })));
 }
 
 function linkPage() {
-  const code = el("input", { className: "field code", maxLength: 11, placeholder: "XXXXX-XXXXX", autocomplete: "off", spellcheck: false, "aria-label": "Código", on: { input: () => {
+  const code = el("input", { className: "field code", maxLength: 11, placeholder: "XXXXX-XXXXX", autocomplete: "off", spellcheck: false, "aria-label": t("Código"), on: { input: () => {
     const c = code.value.toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, 10);
     code.value = c.length > 5 ? c.slice(0, 5) + "-" + c.slice(5) : c;
   } } });
-  const address = el("input", { className: "field", placeholder: "192.168.1.34", "aria-label": "Dirección del móvil" });
+  const address = el("input", { className: "field", placeholder: "192.168.1.34", "aria-label": t("Dirección del móvil") });
   const problem = el("p", { className: "problem", role: "alert" });
   const bar = el("div", { className: "bar", hidden: true }, el("i"));
-  const send = el("button", { className: "primary", type: "submit", text: "Conectar" });
+  const send = el("button", { className: "primary", type: "submit", text: t("Conectar") });
   const form = el("form", { on: { submit: async (e) => {
     e.preventDefault();
-    send.disabled = true; send.textContent = "Conectando…"; problem.textContent = ""; bar.hidden = false;
+    send.disabled = true; send.textContent = t("Conectando…"); problem.textContent = ""; bar.hidden = false;
     let trouble = null;
     try { await invoke("pair", { code: code.value, address: address.value }); } catch (x) { trouble = x; }
-    busy = null; send.disabled = false; send.textContent = "Conectar"; bar.hidden = true;
+    busy = null; send.disabled = false; send.textContent = t("Conectar"); bar.hidden = true;
     const linked = view.phone;
     view = await invoke("view");
     // A cut while copying comes after the link is made, so it is not a problem with the code.
-    if (trouble && (!view.phone || linked)) { problem.textContent = trouble; return; }
+    if (trouble && (!view.phone || linked)) { problem.textContent = t(String(trouble)); return; }
     document.activeElement.blur();
-    toast(trouble || "Conectado. Ya tienes tus sonidos.");
+    toast(trouble ? t(String(trouble)) : t("Conectado. Ya tienes tus sonidos."));
     go({ name: "home" });
-  } } }, code, el("details", {}, el("summary", { text: "¿No lo encuentra?" }), "Escribe la dirección que sale en el móvil, debajo del código:", address), send, bar, problem);
-  const steps = el("ol", {}, ...["En el móvil, abre Eco y entra en Biblioteca → Ordenador y copias", "Pulsa «Conectar con el ordenador»", "Escribe aquí el código que sale"].map((text) => el("li", {}, el("span", { text }))));
-  return el("div", { className: "link" }, el("h1", { text: "Conecta tu móvil" }), el("p", { className: "muted", style: "margin-top:8px", text: "Los dos aparatos tienen que estar en el mismo wifi." }), steps, form);
+  } } }, code, el("details", {}, el("summary", { text: t("¿No lo encuentra?") }), t("Escribe la dirección que sale en el móvil, debajo del código:"), address), send, bar, problem);
+  const steps = el("ol", {}, ...[t("En el móvil, abre Eco y pulsa la rueda de arriba, Ajustes"), t("Pulsa «Conectar con el ordenador»"), t("Escribe aquí el código que sale")].map((text) => el("li", {}, el("span", { text }))));
+  return el("div", { className: "link" }, el("h1", { text: t("Conecta tu móvil") }), el("p", { className: "muted", style: "margin-top:8px", text: t("Los dos aparatos tienen que estar en el mismo wifi.") }), steps, form);
 }
 
 function drawPlayer() {
-  const t = track(current());
-  $("player").hidden = !t;
-  if (!t) return;
-  $("now-cover").replaceChildren(...cover(t).childNodes);
-  $("now-title").textContent = t.title;
-  $("now-artist").textContent = t.artist;
-  const h = heart(t); h.id = "now-heart"; $("now-heart").replaceWith(h);
+  const song = track(current());
+  $("player").hidden = !song;
+  if (!song) return;
+  $("now-cover").replaceChildren(...cover(song).childNodes);
+  $("now-title").textContent = song.title;
+  $("now-artist").textContent = song.artist;
+  const h = heart(song); h.id = "now-heart"; $("now-heart").replaceWith(h);
   const playing = !audio.paused;
   $("b-play").replaceChildren(icon(playing ? "pause" : "play"));
-  $("b-play").setAttribute("aria-label", playing ? "Pausar" : "Reproducir");
+  $("b-play").setAttribute("aria-label", playing ? t("Pausar") : t("Reproducir"));
   $("b-shuffle").setAttribute("aria-pressed", shuffle);
   $("b-repeat").classList.toggle("on", repeat !== "off");
-  $("b-repeat").setAttribute("aria-label", { off: "Sin repetir", all: "Repite la lista", one: "Repite este sonido" }[repeat]);
+  $("b-repeat").setAttribute("aria-label", { off: t("Sin repetir"), all: t("Repite la lista"), one: t("Repite este sonido") }[repeat]);
   $("b-repeat").querySelector("i").hidden = repeat !== "one";
-  document.title = playing ? `${t.title} · Eco` : "Eco";
+  document.title = playing ? `${song.title} · Eco` : "Eco";
   drawTime();
 }
 function drawTime() {
@@ -360,14 +451,47 @@ function drawTime() {
   if (!dragging) $("seek").value = total ? (now / total) * 1000 : 0;
   $("seek").style.setProperty("--at", $("seek").value / 10 + "%");
 }
+/** Picture of the sound with a bar where it is playing; click or drag to move. Drawn by the phone's analysis. */
+function wave(song) {
+  const heights = [...atob(view.waves[song.id] || "")].map((c) => c.charCodeAt(0) / 255);
+  if (!heights.length) return null;
+  const canvas = el("canvas", { id: "wave", width: 624, height: 128, "aria-hidden": "true" });
+  canvas.heights = heights;
+  const move = (e) => { const b = canvas.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)); };
+  canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); canvas.at = move(e); drawWave(); });
+  canvas.addEventListener("pointermove", (e) => { if (canvas.at !== undefined) { canvas.at = move(e); drawWave(); } });
+  canvas.addEventListener("pointerup", () => { if (canvas.at !== undefined && Number.isFinite(audio.duration)) audio.currentTime = canvas.at * audio.duration; canvas.at = undefined; drawWave(); });
+  requestAnimationFrame(drawWave);
+  return canvas;
+}
+let waving = 0;
+function drawWave() {
+  cancelAnimationFrame(waving);
+  const canvas = $("wave");
+  if (!canvas || $("lyrics").hidden) return;
+  const g = canvas.getContext("2d"), { width, height, heights } = canvas, step = width / heights.length, bar = step * 0.6;
+  const at = canvas.at ?? (audio.duration ? audio.currentTime / audio.duration : 0);
+  g.clearRect(0, 0, width, height);
+  heights.forEach((v, i) => {
+    const h = Math.max(6, v * height * 0.92), x = i * step + (step - bar) / 2, y = (height - h) / 2;
+    for (const [color, alpha] of [["#f6f1ee", 0.28], ["#ff7a45", Math.min(1, Math.max(0, at * heights.length - i))]]) {
+      if (!alpha) continue;
+      g.globalAlpha = alpha; g.fillStyle = color; g.beginPath(); g.roundRect(x, y, bar, h, bar / 2); g.fill();
+    }
+  });
+  g.globalAlpha = 1; g.fillStyle = "#f6f1ee"; g.fillRect(at * width - 2, 0, 4, height);
+  if (!audio.paused && !document.hidden) waving = requestAnimationFrame(drawWave);
+}
+document.addEventListener("visibilitychange", drawWave);
+
 function drawLyrics() {
-  const t = track(current()), box = $("lyrics");
-  if (!t) box.hidden = true;
+  const song = track(current()), box = $("lyrics");
+  if (!song) box.hidden = true;
   $("b-lyrics").setAttribute("aria-pressed", !box.hidden);
   if (box.hidden) return;
-  box.replaceChildren(cover(t), el("h2", { text: t.title }), el("span", { className: "muted", text: t.artist }),
-    t.lyrics ? el("p", { text: t.lyrics }) : el("p", { className: "muted", text: "Este sonido aún no tiene letra. Puedes buscarla en el móvil y aparecerá aquí al sincronizar." }));
-  tint(t).then((c) => box.style.setProperty("--tint", c));
+  box.replaceChildren(cover(song), el("h2", { text: song.title }), el("span", { className: "muted", text: song.artist }), wave(song),
+    song.lyrics ? el("p", { text: song.lyrics }) : el("p", { className: "muted", text: t("Este sonido aún no tiene letra. Puedes buscarla en el móvil y aparecerá aquí al sincronizar.") }));
+  tint(song).then((c) => box.style.setProperty("--tint", c));
 }
 
 $("b-play").onclick = toggle;
@@ -406,28 +530,33 @@ function closeMenu() { $("menu").hidden = true; }
 document.addEventListener("click", (e) => { if (!$("menu").contains(e.target)) closeMenu(); });
 $("page").addEventListener("scroll", closeMenu);
 
-function trackMenu(event, t, from) {
-  const others = view.library.playlists.filter((p) => !p.trackIds.includes(t.id)).reverse();
+function trackMenu(event, song, from) {
+  const others = view.library.playlists.filter((p) => !p.trackIds.includes(song.id)).reverse();
   openMenu(event, [
-    ["Reproducir a continuación", () => { if (current() === undefined) play([t.id], t.id); else { order.splice(at + 1, 0, t.id); queue.push(t.id); toast("Sonará después."); } }],
-    [t.favorite ? "Quitar de favoritos" : "Añadir a favoritos", () => edit({ type: "favorite", trackId: t.id, value: !t.favorite })],
-    ...(from ? [["Quitar de esta playlist", () => edit({ type: "removeFromPlaylist", playlistId: from.id, trackId: t.id })]] : []),
-    "-", others.length ? "Añadir a" : "Ya está en todas tus playlists",
-    ...others.map((p) => [p.name, () => edit({ type: "addToPlaylist", playlistId: p.id, trackId: t.id })]),
+    [t("Reproducir a continuación"), () => { if (current() === undefined) play([song.id], song.id); else { order.splice(at + 1, 0, song.id); queue.push(song.id); toast(t("Sonará después.")); } }],
+    [song.favorite ? t("Quitar de favoritos") : t("Añadir a favoritos"), () => edit({ type: "favorite", trackId: song.id, value: !song.favorite })],
+    ...(from ? [[t("Quitar de esta playlist"), () => edit({ type: "removeFromPlaylist", playlistId: from.id, trackId: song.id })]] : []),
+    "-", others.length ? t("Añadir a") : t("Ya está en todas tus playlists"),
+    ...others.map((p) => [p.name, () => edit({ type: "addToPlaylist", playlistId: p.id, trackId: song.id })]),
   ]);
 }
 
 function ask(title, body, confirm, then) {
   const d = $("ask"), content = typeof body === "string" ? el("p", { className: "muted", text: body }) : body;
   d.replaceChildren(el("form", { method: "dialog", on: { submit: (e) => { if (e.submitter?.value === "yes") then(); } } }, el("h2", { text: title }), content,
-    el("div", { className: "end" }, el("button", { className: "plain", type: "button", text: "Cancelar", on: { click: () => d.close() } }), el("button", { className: "primary", value: "yes", text: confirm }))));
+    el("div", { className: "end" }, el("button", { className: "plain", type: "button", text: t("Cancelar"), on: { click: () => d.close() } }), el("button", { className: "primary", value: "yes", text: confirm }))));
   d.showModal();
 }
 function askName(title, value, confirm, then) {
-  const input = el("input", { className: "field", value, maxLength: 120, required: true, "aria-label": "Nombre", placeholder: "Nombre" });
+  const input = el("input", { className: "field", value, maxLength: 120, required: true, "aria-label": t("Nombre"), placeholder: t("Nombre") });
   ask(title, input, confirm, () => { if (input.value.trim()) then(input.value.trim()); });
   input.focus(); input.select();
 }
 
 document.addEventListener("contextmenu", (e) => { if (e.target.tagName !== "INPUT") e.preventDefault(); });
-load().then(() => { if (view.phone) invoke("sync", { search: true }).then(load, load); });
+/** Labels of the buttons that are always there. */
+function paintLabels() {
+  const labels = { "b-shuffle": t("Aleatorio"), "b-previous": t("Anterior"), "b-next": t("Siguiente"), seek: t("Posición"), "b-lyrics": t("Letra"), volume: t("Volumen"), "now-cover": t("Ver la letra"), side: t("Biblioteca"), lyrics: t("Letra") };
+  for (const [id, label] of Object.entries(labels)) { $(id).setAttribute("aria-label", label); if (id !== "side" && id !== "lyrics") $(id).title = label; }
+}
+useLanguage().then(() => { paintLabels(); return load(); }).then(() => { if (view.phone) invoke("sync", { search: true }).then(load, load); });

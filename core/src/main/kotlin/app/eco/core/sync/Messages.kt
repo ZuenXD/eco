@@ -1,6 +1,7 @@
 package app.eco.core.sync
 
 import app.eco.core.Library
+import app.eco.core.SoundTimes
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -30,8 +31,12 @@ fun Library.apply(op: Operation): Library = when (op) {
 
 @Serializable data class PairRequest(val id: String, val name: String, val nonce: String, val proof: String)
 @Serializable data class PairAnswer(val proof: String, val token: String, val phone: String)
-@Serializable data class SyncRequest(val ops: List<Operation> = emptyList(), val listening: Map<Int, Long> = emptyMap())
-@Serializable data class SyncAnswer(val phone: String, val library: Library, val listening: Map<Int, Long>, val files: Map<String, Long>, val repeated: Set<String> = emptySet())
+@Serializable data class SyncRequest(val ops: List<Operation> = emptyList(), val listening: Map<Int, Long> = emptyMap(), val sounds: SoundTimes = emptyMap())
+@Serializable data class SyncAnswer(val phone: String, val library: Library, val listening: Map<Int, Long>, val files: Map<String, Long>, val repeated: Set<String> = emptySet(),
+    /** Each repeated sound with the one it repeats, and the time spent on each sound away from this computer. */
+    val originals: Map<String, String> = emptyMap(), val sounds: SoundTimes = emptyMap(),
+    /** Picture of each sound: [app.eco.core.waveform] in base 64. */
+    val waves: Map<String, String> = emptyMap())
 
 /** A computer that was given a key. Only a hash of the key is kept here. */
 @Serializable data class Computer(val id: String, val name: String, val tokenHash: String, val lastSync: Long = 0)

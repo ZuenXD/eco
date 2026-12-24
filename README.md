@@ -1,37 +1,48 @@
+<div align="center">
+<img src="desktop/app/icons/icon.png" width="96" alt="">
+
 # Eco
 
-Guarda en el móvil Android el audio exacto de un TikTok y escúchalo como en un reproductor de música, también en
-Windows. Uso personal.
+**Guarda el audio exacto de un TikTok y escúchalo como música. En Android y en Windows.**
 
-## Módulos
-- `core`: lógica sin Android (enlaces, página de TikTok, red con lista cerrada de servidores, biblioteca, letra).
-- `app`: Android (guardar, reproducir, pantallas).
-- `desktop`: Eco para Windows. `sync` es el motor de sincronización (Rust), `app` el programa (Tauri), `ui` la interfaz.
-- `tools/fake-tiktok`: servidor local que imita a TikTok para las pruebas en emulador.
+[Descargar](../../releases/latest) · [Sugerir algo](../../issues/new/choose) · [English](README.en.md)
+</div>
 
-## Compilar
-Hace falta el SDK de Android 36 y JDK 21.
+![Eco en el móvil](docs/imagenes/movil.png)
+![Eco en Windows](docs/imagenes/windows.png)
 
-    gradle :core:test
-    gradle :app:assembleRelease
+## Qué hace
+- **Guarda en dos toques:** en TikTok, *Compartir → Eco → Guardar*. Se queda la versión que has oído: acelerada, cortada o sin nombre.
+- **Suena sin conexión:** playlists, favoritos, bucle, aleatorio, letra y la onda del sonido.
+- **Avisa de los repetidos:** compara cómo suenan, no cómo se llaman.
+- **Resumen del año:** minutos y sonidos más escuchados.
+- **También en Windows:** se pone al día con el móvil por el wifi de casa, sin servidores.
+- **En tu idioma:** español, inglés, portugués, francés, italiano y alemán.
 
-La firma se lee de `keystore.properties` y `eco.jks`, que no están en git. Sin esa misma firma, Android no acepta
-una actualización encima de la app instalada.
+## Privacidad
+Sin cuentas, anuncios ni rastreadores. Todo se queda en tus aparatos. Eco solo se conecta a TikTok para guardar un sonido, a
+lrclib.net si buscas una letra y a GitHub si buscas actualizaciones. Más detalles en [SECURITY.md](SECURITY.md).
 
-Para Windows, desde Linux (con `mingw-w64` y `nsis`):
+## Instalar
+- **Android 8 o superior:** descarga el `.apk` de [Releases](../../releases/latest), ábrelo y permite la instalación.
+- **Windows 10 u 11:** descarga `Eco-Setup`. Windows avisará de «editor desconocido» porque el instalador no lleva una firma de
+  pago: *Más información → Ejecutar de todas formas*.
 
-    cd desktop
-    cargo test -p eco-sync
-    cargo build --release -p eco --target x86_64-pc-windows-gnu
-    makensis -DBIN=$PWD/target/x86_64-pc-windows-gnu/release -DOUT=$PWD/Eco-Setup.exe installer/eco.nsi
+Para actualizar, instala la versión nueva encima.
 
-Para probar la sincronización sin móvil: `gradle :core:fakePhone --args="<carpeta con library.json>"` y
-`ECO_PHONE=<carpeta> cargo test -p eco-sync`.
+## Uso responsable
+Eco es una herramienta para uso personal. No incluye, aloja ni distribuye música ni vídeos. No está afiliado a TikTok ni cuenta con
+su aprobación; «TikTok» es una marca de su propietario. Los audios pueden tener derechos de autor: guarda y usa solo aquello para lo
+que tengas permiso o que la ley de tu país te permita, y respeta las condiciones de cada servicio.
 
-## Pruebas en emulador
-`tools/fake-tiktok/server.py` necesita `srv.pem`/`srv.key` firmados por la CA de `app/src/debug/res/raw/test_ca.pem`
-(solo la acepta la versión de depuración) y un emulador arrancado con `-dns-server 127.0.0.1`.
-Después: `am instrument -w -e class app.eco.SaveFlowTest app.eco.sonidos.test/androidx.test.runner.AndroidJUnitRunner`.
+## Para desarrolladores
+Android está en Kotlin (Compose y Media3) y Windows en Rust (Tauri). La lógica común está en `core` y los textos en
+[`i18n`](i18n/README.md). Los detalles del diseño, en [`docs/diseno`](docs/diseno).
 
-## Si TikTok cambia
-Lo que se lee de su página está en `core/.../TikTokPage.kt`; los servidores permitidos, en `core/.../Links.kt`.
+    ./gradlew :core:test                  # lógica
+    ./gradlew :app:testDebugUnitTest      # dibuja las pantallas en app/build/pictures
+    ./gradlew :app:assembleDebug          # app de Android (SDK 36, JDK 21)
+    cd desktop && cargo test -p eco-sync  # sincronización
+    cargo run -p eco                      # app de escritorio
+
+Más en [CONTRIBUTING.md](CONTRIBUTING.md). Eco se ha hecho con ayuda de IA (Claude Code).

@@ -52,7 +52,7 @@ class SyncServerTest {
     @Test fun pairsSyncsAndSendsFiles() {
         phone.heard = Listening(mapOf(2026 to 1000L))
         val token = pair(phone.code).second!!.token
-        val ops = """{"ops":[{"type":"favorite","trackId":"a","value":true},{"type":"createPlaylist","id":"q","name":"pc"},{"type":"addToPlaylist","playlistId":"q","trackId":"a"},{"type":"deletePlaylist","id":"p"}],"listening":{"2026":5000}}"""
+        val ops = """{"ops":[{"type":"favorite","trackId":"a","value":true},{"type":"createPlaylist","id":"q","name":"pc"},{"type":"addToPlaylist","playlistId":"q","trackId":"a"},{"type":"deletePlaylist","id":"p"}],"listening":{"2026":5000},"sounds":{"2026":{"a":4000,"zz":9}}}"""
         repeat(2) {
             val (status, text) = call("/sync", ops, token)
             assertEquals(200, status)
@@ -60,7 +60,7 @@ class SyncServerTest {
             assertTrue(a.library.track("a")!!.favorite); assertEquals(listOf("q"), a.library.playlists.map { it.id })
             assertEquals(mapOf("a.audio" to 6L), a.files); assertEquals(mapOf(2026 to 1000L), a.listening)
         }
-        assertEquals(6000L, phone.heard.total(2026))
+        assertEquals(6000L, phone.heard.total(2026)); assertEquals(mapOf("a" to 4000L), phone.heard.soundTotals(2026))
         assertEquals(200 to "sonido", call("/file/a.audio", token = token))
         for (bad in listOf("private.txt", "../a.audio", "%2e%2e/x", "falta.jpg", "")) assertEquals(bad, 404, call("/file/$bad", token = token).first)
     }

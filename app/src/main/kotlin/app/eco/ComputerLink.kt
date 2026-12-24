@@ -27,6 +27,7 @@ import java.util.Date
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.security.auth.x500.X500Principal
+import app.eco.core.t
 
 /** The certificate that identifies this phone to its computers. The private key never leaves Android's key store. */
 object PhoneIdentity {
@@ -63,7 +64,7 @@ fun homeAddress(): InetAddress? = runCatching {
 }.getOrNull()
 
 /** Lets the computer in, only between [start] and [stop]. */
-class ComputerLink(private val repo: Repository, private val repeated: () -> Set<String>) {
+class ComputerLink(private val repo: Repository, private val repeated: () -> Map<String, String>) {
     sealed interface State {
         data object Off : State
         data object NoWifi : State
@@ -85,7 +86,7 @@ class ComputerLink(private val repo: Repository, private val repeated: () -> Set
         if (now == null) { state = State.NoWifi; return }
         state = try {
             val (socket, fingerprint) = PhoneIdentity.open(now, SYNC_PORT)
-            State.On("", now.hostAddress.orEmpty(), "Esperando al ordenador…").also {
+            State.On("", now.hostAddress.orEmpty(), t("Esperando al ordenador…")).also {
                 server = SyncServer(socket, fingerprint, data) { e -> main.post { show(e) } }.apply { start() }
             }
         } catch (e: Exception) {
@@ -103,10 +104,10 @@ class ComputerLink(private val repo: Repository, private val repeated: () -> Set
         val on = state as? State.On ?: return
         state = when (e) {
             is SyncEvent.NewCode -> on.copy(code = e.code)
-            is SyncEvent.Paired -> on.copy(note = "${e.computer} vinculado")
-            is SyncEvent.Sending -> on.copy(note = "Enviando sonidos a ${e.computer}…")
-            is SyncEvent.Synced -> on.copy(note = "Sincronizado con ${e.computer}")
-            is SyncEvent.Done -> on.copy(note = "${e.computer} está al día")
+            is SyncEvent.Paired -> on.copy(note = t("{0} vinculado", e.computer))
+            is SyncEvent.Sending -> on.copy(note = t("Enviando sonidos a {0}…", e.computer))
+            is SyncEvent.Synced -> on.copy(note = t("Sincronizado con {0}", e.computer))
+            is SyncEvent.Done -> on.copy(note = t("{0} está al día", e.computer))
         }
     }
 
