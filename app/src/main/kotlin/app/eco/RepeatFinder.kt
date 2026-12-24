@@ -22,7 +22,11 @@ import java.io.File
 class RepeatFinder(private val repo: Repository, scope: CoroutineScope) {
     private val file = JsonFile(repo.newFile("repeats.json"), Repeats.serializer(), Repeats())
     private val one = Dispatchers.Default.limitedParallelism(1)
-    private var known = file.load()
+    // A sound without a print could not be read the last time: it is compared again.
+    private var known = file.load().let { saved -> repo.library.value.tracks.filter { repo.print(it).length() == 0L }.fold(saved) { k, t -> k.without(t.id) } }
+
+    /** Sounds that Android could not decode since the app was opened; they are tried again the next time. */
+    private val unreadable = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val state = MutableStateFlow(known.originals)
 
     /** Id of each repeated sound, with the id of the one it repeats. */
@@ -34,7 +38,7 @@ class RepeatFinder(private val repo: Repository, scope: CoroutineScope) {
                 val next = known.refresh(repo.library.value.tracks, ::printOf)
                 if (next != known) { known = next; runCatching { file.save(next) }; state.value = next.originals }
                 // Sounds saved by earlier versions have no picture yet.
-                repo.library.value.tracks.filter { !repo.wave(it).isFile }.forEach(::learn)
+                repo.library.value.tracks.filter { repo.wave(it).length() == 0L }.forEach(::learn)
             }
         }
     }
@@ -43,25 +47,32 @@ class RepeatFinder(private val repo: Repository, scope: CoroutineScope) {
 
     /** The oldest saved sound that is the same. */
     suspend fun find(print: SoundPrint): Track? = withContext(one) {
-        repo.library.value.tracks.asReversed().firstOrNull { printOf(it).sameSoundAs(print) }
+        repo.library.value.tracks.asReversed().firstOrNull { printOf(it)?.sameSoundAs(print) == true }
     }
 
     /** Picture of a saved sound, drawn now if it is not yet. Empty when it cannot be decoded. */
     suspend fun wave(track: Track): ByteArray = withContext(Dispatchers.IO) {
         val saved = repo.wave(track)
-        if (!saved.isFile) learn(track)
+        if (saved.length() == 0L) learn(track)
         runCatching { saved.readBytes() }.getOrDefault(ByteArray(0))
     }
 
-    private fun printOf(track: Track): SoundPrint {
+    private fun printOf(track: Track): SoundPrint? {
         val saved = repo.print(track)
-        return if (saved.isFile) SoundPrint.fromBytes(saved.readBytes()) else learn(track).print
+        return if (saved.length() > 0) SoundPrint.fromBytes(saved.readBytes()) else learn(track)?.print
     }
 
-    /** Kept even when empty, so as not to try each time. */
-    private fun learn(track: Track): Heard = listenTo(repo.audio(track)).also { runCatching { keep(track, it) } }
+    private fun learn(track: Track): Heard? {
+        if (track.id in unreadable) return null
+        val heard = listenTo(repo.audio(track))
+        if (heard.wave.isEmpty()) { unreadable += track.id; return null }
+        runCatching { keep(track, heard) }
+        return heard
+    }
 
+    /** Nothing is kept of a sound that could not be decoded, so that it is tried again. */
     fun keep(track: Track, heard: Heard) {
+        if (heard.wave.isEmpty()) return
         repo.print(track).writeBytes(heard.print.toBytes())
         repo.wave(track).writeBytes(heard.wave)
     }

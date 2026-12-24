@@ -113,6 +113,9 @@ class SoundPrint(val frames: IntArray) {
  */
 @Serializable
 data class Repeats(val compared: Set<String> = emptySet(), val originals: Map<String, String> = emptyMap()) {
+    /** Forgets that [id] was compared, to do it again. */
+    fun without(id: String) = Repeats(compared - id, originals - id)
+
     fun refresh(tracks: List<Track>, print: (Track) -> SoundPrint?): Repeats {
         val here = tracks.mapTo(mutableSetOf()) { it.id }
         val still = originals.filter { (copy, original) -> copy in here && original in here }.toMutableMap()
@@ -122,8 +125,9 @@ data class Repeats(val compared: Set<String> = emptySet(), val originals: Map<St
         if (fresh.isEmpty()) return Repeats(done, still)
         val kept = tracks.filter { it.id in done && it.id !in still }.mapNotNullTo(mutableListOf()) { t -> print(t)?.let { t.id to it } }
         for (t in fresh) {
-            done += t.id
+            // One that could not be listened to this time is left for the next.
             val p = print(t) ?: continue
+            done += t.id
             val original = kept.firstOrNull { it.second.sameSoundAs(p) }
             if (original != null) still[t.id] = original.first else kept += t.id to p
         }

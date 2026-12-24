@@ -31,10 +31,12 @@ fun Waveform(wave: ByteArray?, at: () -> Float, onDrag: (Float?) -> Unit, onSeek
     val rise = remember { Animatable(0f) }
     LaunchedEffect(wave) { rise.snapTo(0f); if (wave != null && wave.isNotEmpty()) rise.animateTo(1f, tween(450)) }
     val drag by rememberUpdatedState(onDrag); val seek by rememberUpdatedState(onSeek)
+    // Screen readers hear about whole hundredths, not about every frame.
+    val told by remember { derivedStateOf { (at() * 100).toInt() / 100f } }
     Canvas(modifier.fillMaxWidth().height(72.dp)
         .semantics {
             contentDescription = t("Posición")
-            progressBarRangeInfo = ProgressBarRangeInfo(at(), 0f..1f)
+            progressBarRangeInfo = ProgressBarRangeInfo(told, 0f..1f)
             setProgress { seek(it.coerceIn(0f, 1f)); true }
         }
         .pointerInput(Unit) { detectTapGestures { seek((it.x / size.width).coerceIn(0f, 1f)) } }

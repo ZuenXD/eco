@@ -60,7 +60,10 @@ class SoundPrintTest {
         val tracks = listOf("newest" to 9L, "new" to 5L, "other" to 3L, "old" to 1L, "noprint" to 0L).map { (id, at) -> Track(id, id, "", "$id.audio", addedAt = at) }
         val r = Repeats().refresh(tracks) { prints[it.id] }
         assertEquals(mapOf("new" to "old", "newest" to "old"), r.originals)
-        assertEquals(r, r.refresh(tracks) { error("compared again") })
+        val heard = tracks.filter { it.id != "noprint" }
+        assertEquals(r, r.refresh(heard) { error("compared again") })
+        // What could not be read before gets another chance.
+        assertEquals("other", r.refresh(tracks) { if (it.id == "noprint") y else prints[it.id] }.originals["noprint"])
         // Without the original, the oldest copy takes its place.
         assertEquals(mapOf("newest" to "new"), r.refresh(tracks.filter { it.id != "old" }) { prints[it.id] }.originals)
         assertTrue(r.refresh(tracks.filter { it.id in listOf("old", "other") }) { prints[it.id] }.originals.isEmpty())
