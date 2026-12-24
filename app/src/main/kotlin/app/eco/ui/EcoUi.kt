@@ -13,6 +13,9 @@ import java.util.UUID
 const val ALL = "all"
 const val FAVORITES = "favorites"
 
+/** The listening-time screen. */
+const val LISTENING = "listening"
+
 sealed interface Overlay {
     data class TrackMenu(val trackId: String, val playlistId: String?) : Overlay
     data class PickPlaylist(val trackId: String) : Overlay

@@ -46,7 +46,10 @@ fun HomeScreen(ui: EcoUi, library: Library, open: (String) -> Unit) {
     val hour = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
-            ScreenHeader(when (hour) { in 6..12 -> "Buenos días"; in 13..20 -> "Buenas tardes"; else -> "Buenas noches" }) { AddButton(ui) }
+            ScreenHeader(when (hour) { in 6..12 -> "Buenos días"; in 13..20 -> "Buenas tardes"; else -> "Buenas noches" }) {
+                IconButton({ open(LISTENING) }) { Icon(Icons.Rounded.BarChart, "Tu tiempo de escucha", tint = Paper) }
+                AddButton(ui)
+            }
         }
         if (library.tracks.isEmpty()) {
             item { Welcome(ui) }
@@ -142,6 +145,7 @@ fun LibraryScreen(ui: EcoUi, library: Library, open: (String) -> Unit) = LazyCol
     item { ScreenHeader("Tu biblioteca") { AddButton(ui) } }
     item { CollectionRow("Favoritos", library.favorites.size, { IconTile(Icons.Rounded.Favorite, 60.dp) }) { open(FAVORITES) } }
     item { CollectionRow("Todos los sonidos", library.tracks.size, { IconTile(Icons.Rounded.GraphicEq, 60.dp) }) { open(ALL) } }
+    item { ListeningRow(ui) { open(LISTENING) } }
     items(library.playlists.reversed(), key = { it.id }) { p ->
         val tracks = library.tracksOf(p.id)
         CollectionRow(p.name, tracks.size, { CoverImage(tracks.firstOrNull()?.let(ui::cover), Modifier.size(60.dp), RoundedCornerShape(6.dp)) }) { open(p.id) }

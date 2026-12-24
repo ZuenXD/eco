@@ -89,6 +89,13 @@ class ScreenPicturesTest {
     @Test fun library() = picture("3-biblioteca") { LibraryScreen(ui(), lib) {} }
     @Test fun playlist() = picture("4-playlist") { CollectionScreen(ui("s3"), lib, "p1") {} }
     @Test fun player() = picture("5-reproductor") { NowPlaying(ui("s0"), lib.track("s0")!!) {} }
+    @Test fun listening() {
+        File(app.filesDir, "music").mkdirs()
+        File(app.filesDir, "music/listening.json").writeText("""{"years":{"2028":205260000,"2027":741000000,"2026":600000000}}""")
+        val repo = Repository(File(app.filesDir, "music"))
+        val ui = EcoUi(repo, PlayerConnection(app), app.lyrics, {}, {})
+        picture("11-escucha") { ListeningScreen(ui, year = 2028) {} }
+    }
     @Test fun search() = picture("6-buscar") { SearchScreen(ui(), lib) }
     @Test fun trackMenu() = picture("7-menu") { Overlays(ui().apply { overlay = Overlay.TrackMenu("s1", "p1") }, lib) }
     @Test fun lyrics() = picture("8-letra") { Overlays(ui().apply { overlay = Overlay.FindLyrics("s0") }, lib) }

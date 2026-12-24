@@ -104,6 +104,28 @@ class SaveFlowTest {
         }
     }
 
+    @Test fun countsListeningOnlyWhilePlaying() {
+        val a = save { app.saver.fromFile(file("v.mp4")) }
+        fun total() = app.repo.listening.value.years.values.sum()
+        val before = total()
+        runBlocking {
+            withContext(Dispatchers.Main) {
+                val p = PlayerConnection(app)
+                p.connect(); p.play(listOf(a), a.id)
+                withTimeout(60_000) { while (p.position < 3000) delay(100) }
+                p.toggle()
+                withTimeout(20_000) { while (total() == before) delay(100) }
+                delay(1000)
+                val counted = total() - before
+                assertTrue("$counted", counted in 1_000..60_000)
+                delay(4000)
+                assertEquals("paused time must not count", counted, total() - before)
+                p.forget(a.id); p.disconnect()
+            }
+        }
+        assertEquals(total(), Repository(app.filesDir.resolve("music")).listening.value.years.values.sum())
+    }
+
     @Test fun playButtonRecoversAfterAnError() {
         val a = save { app.saver.fromFile(file("v.mp4")) }
         val hidden = app.repo.newFile("hidden")

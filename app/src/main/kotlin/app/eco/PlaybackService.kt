@@ -19,6 +19,7 @@ import com.google.common.util.concurrent.ListenableFuture
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
+    private val meter by lazy { ListeningMeter(eco.repo) }
 
     override fun onCreate() {
         super.onCreate()
@@ -28,6 +29,7 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
+        player.addListener(meter)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         session = MediaSession.Builder(this, player).setSessionActivity(open).setCallback(Callback()).build()
     }
@@ -40,6 +42,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        meter.stop()
         session?.run { player.release(); release() }
         session = null
         super.onDestroy()

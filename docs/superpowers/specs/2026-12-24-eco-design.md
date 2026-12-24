@@ -15,6 +15,8 @@ un reproductor de música. Uso personal, para alguien no técnico: lo primero es
 - Reproducción sin conexión, en segundo plano, bucle, aleatorio, controles en pantalla de bloqueo.
 - Letra: se busca en LRCLIB solo al pulsar el botón, o se pega a mano.
 - Nombre y artista editables.
+- Tiempo de escucha por año (versión 1.1): el año actual en grande y los anteriores debajo, en pequeño. Solo cuenta
+  lo que suena de verdad, también con la pantalla apagada. Se guarda solo en el móvil, en `listening.json`.
 
 ## Seguridad
 - Sin cuenta, servidor propio, anuncios ni analítica. Sin permisos de archivos, contactos, micrófono o ubicación.

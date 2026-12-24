@@ -91,6 +91,7 @@ fun EcoApp(ui: EcoUi, onPlayError: () -> Unit) {
         Box(Modifier.fillMaxSize().padding(padding)) {
             val id = collection
             when {
+                id == LISTENING -> ListeningScreen(ui) { collection = null }
                 id != null -> CollectionScreen(ui, library, id) { collection = null }
                 tab == "search" -> SearchScreen(ui, library)
                 tab == "library" -> LibraryScreen(ui, library) { collection = it }

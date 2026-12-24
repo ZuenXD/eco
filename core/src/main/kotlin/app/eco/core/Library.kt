@@ -1,11 +1,6 @@
 package app.eco.core
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
-import java.io.File
-import java.io.FileOutputStream
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.text.Normalizer
 
 @Serializable
@@ -65,25 +60,3 @@ data class Library(val tracks: List<Track> = emptyList(), val playlists: List<Pl
 
 private val accents = Regex("\\p{Mn}+")
 private fun plain(s: String) = accents.replace(Normalizer.normalize(s, Normalizer.Form.NFD), "").lowercase().trim()
-
-/** Keeps the library on disk. Saving replaces the file in one step, so a crash never leaves it half written. */
-class LibraryFile(private val file: File) {
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
-
-    fun load(): Library {
-        if (!file.exists()) return Library()
-        return runCatching { json.decodeFromString<Library>(file.readText()) }.getOrElse {
-            file.renameTo(File(file.parentFile, "${file.name}.damaged-${System.currentTimeMillis()}"))
-            Library()
-        }
-    }
-
-    fun save(library: Library) {
-        val tmp = File(file.parentFile, "${file.name}.tmp")
-        FileOutputStream(tmp).use {
-            it.write(json.encodeToString(library).toByteArray())
-            it.fd.sync()
-        }
-        Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-    }
-}
