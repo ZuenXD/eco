@@ -1,4 +1,5 @@
 // Drives the installed Eco on a real Windows, through WebView2's debugging port.
+// Eco has to be started with --remote-debugging-port=9222: see .github/workflows/instalador.yml.
 // Usage: node windows.mjs <Eco.exe> <folder with sample sounds> <folder for pictures>
 import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
@@ -17,7 +18,7 @@ sounds.forEach(([file], i) => { copyFileSync(join(samples, file), join(music, `s
 writeFileSync(join(data, "library.json"), JSON.stringify({ tracks: sounds.map(([, title], i) => ({ id: `s${i}`, title, artist: "Prueba", audioFile: `s${i}.audio`, coverFile: `s${i}.jpg`, durationMs: 8000, addedAt: Date.now() })), playlists: [] }));
 writeFileSync(join(data, "state.json"), JSON.stringify({ device_id: "0".repeat(32), waves: { s0: wave, s1: wave, s2: wave } }));
 
-const app = spawn(exe, { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222 --autoplay-policy=no-user-gesture-required" } });
+const app = spawn(exe);
 app.on("exit", (code) => console.log("Eco se ha cerrado, código", code));
 let browser;
 for (let i = 0; !browser; i++) {
@@ -38,6 +39,7 @@ try {
   }
   await page.click("#b-lyrics");
   await page.waitForTimeout(600);
+  console.log("onda dibujada:", await page.evaluate(() => { const c = document.getElementById("wave"); return c && c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some((v) => v > 0); }), "· carátulas:", await page.evaluate(() => [...document.querySelectorAll("#page .row img")].filter((i) => i.naturalWidth > 0).length));
   await page.screenshot({ path: join(pictures, "windows-reproductor.png") });
   await page.click("#b-play");
   await page.locator("#side .nav").nth(2).click();

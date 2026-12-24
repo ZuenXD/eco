@@ -36,6 +36,10 @@ jobs:
       - name: Abrir y reproducir
         timeout-minutes: 6
         run: |
+          # The runner is an administrator, and there WebView2 only takes these options from the registry.
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Force $key | Out-Null
+          Set-ItemProperty $key -Name 'Eco.exe' -Value '--remote-debugging-port=9222 --autoplay-policy=no-user-gesture-required'
           npm install --no-save --prefix desktop/test playwright-core@1
           node desktop/test/windows.mjs "$env:LOCALAPPDATA\Programs\Eco\Eco.exe" app/src/androidTest/assets pictures
       - name: Diagnóstico
