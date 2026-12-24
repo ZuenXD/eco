@@ -11,6 +11,7 @@ import android.webkit.WebViewClient
 import app.eco.core.Hosts
 import app.eco.core.PageResult
 import app.eco.core.parseTikTokData
+import app.eco.core.photoPostAsVideo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -41,10 +42,13 @@ class TikTokBrowser(private val context: Context) {
             }
             web.webViewClient = TikTokOnly
             web.loadUrl(url)
+            var askedAsVideo = false
             withTimeoutOrNull(25_000) {
                 while (true) {
                     delay(400)
                     val data = web.evaluate(READ_DATA) ?: continue
+                    val asVideo = web.url?.let(::photoPostAsVideo)
+                    if (asVideo != null && !askedAsVideo) { askedAsVideo = true; web.loadUrl(asVideo); continue }
                     val result = parseTikTokData(data)
                     if (result != PageResult.Unreadable)
                         return@withTimeoutOrNull Page(result, CookieManager.getInstance().getCookie("https://www.tiktok.com/").orEmpty())

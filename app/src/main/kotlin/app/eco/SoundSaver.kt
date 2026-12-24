@@ -86,8 +86,11 @@ class SoundSaver(private val context: Context, private val repo: Repository) {
 
     private suspend fun findSound(http: SafeHttp, url: String): TikTokSound {
         val headers = mapOf("User-Agent" to TikTokBrowser.USER_AGENT, "Accept" to "text/html", "Accept-Language" to "es,en;q=0.8")
+        var address = url
         val direct = try {
-            parseTikTokPage(http.getText(url, headers).body)
+            var page = http.getText(address, headers)
+            photoPostAsVideo(page.finalUrl)?.let { address = it; page = http.getText(it, headers) }
+            parseTikTokPage(page.body)
         } catch (e: UnknownHostException) {
             throw e
         } catch (e: BlockedAddressException) {
@@ -96,14 +99,15 @@ class SoundSaver(private val context: Context, private val repo: Repository) {
             PageResult.Unreadable
         }
         val result = if (direct != PageResult.Unreadable) direct else {
-            val page = TikTokBrowser(context).read(url)
+            val page = TikTokBrowser(context).read(address)
             page?.cookies?.takeIf { it.isNotEmpty() }?.let { http.addCookies("https://www.tiktok.com/", ".tiktok.com", it) }
             page?.result
         }
         return when (result) {
             is PageResult.Found -> result.sound
-            PageResult.Unavailable -> throw SaveException("Ese vídeo es privado, se ha borrado o TikTok no deja verlo.")
-            else -> throw SaveException("TikTok no ha dejado leer este vídeo.", suggestFile = true)
+            PageResult.Unavailable -> throw SaveException("Esa publicación es privada, se ha borrado o TikTok no deja verla.")
+            PageResult.NoSound -> throw SaveException("Esa publicación no tiene música que se pueda guardar.")
+            else -> throw SaveException("TikTok no ha dejado leer esta publicación.", suggestFile = true)
         }
     }
 

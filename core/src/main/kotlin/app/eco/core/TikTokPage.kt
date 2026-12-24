@@ -18,6 +18,8 @@ sealed interface PageResult {
     data class Found(val sound: TikTokSound) : PageResult
     /** Deleted, private or region-locked. */
     data object Unavailable : PageResult
+    /** The post is there but TikTok offers no sound for it. */
+    data object NoSound : PageResult
     /** Not a video page we understand (for instance, TikTok's "please wait" page). */
     data object Unreadable : PageResult
 }
@@ -67,7 +69,7 @@ fun parseTikTokData(json: String): PageResult {
         listOf(music["coverLarge"].text())).mapNotNull(::mediaUrl).distinct()
 
     val musicUrl = mediaUrl(music["playUrl"].text())
-    if (videoUrls.isEmpty() && musicUrl == null) return PageResult.Unreadable
+    if (videoUrls.isEmpty() && musicUrl == null) return PageResult.NoSound
 
     val user = item["author"]["uniqueId"].text() ?: item["author"].text()
     val song = music["title"].text()?.trim().orEmpty()

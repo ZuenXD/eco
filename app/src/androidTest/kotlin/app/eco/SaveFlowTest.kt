@@ -55,6 +55,12 @@ class SaveFlowTest {
         assertEquals("@wait", t.artist); assertTrue(t.durationMs > 11_000)
     }
 
+    @Test fun photoPostsGiveTheirMusic() {
+        val t = save { app.saver.fromLink("https://vm.tiktok.com/ZMphoto/") }
+        assertEquals("@pics", t.artist); assertEquals(listOf("audio/mpeg"), mimes(t)); assertNotNull(app.repo.cover(t))
+        assertEquals("@waitpics", save { app.saver.fromLink("https://www.tiktok.com/@waitpics/photo/44") }.artist)
+    }
+
     @Test fun deletedVideoExplainsItself() {
         assertTrue("borrado" in failure { app.saver.fromLink("https://www.tiktok.com/@gone/video/99") })
         assertTrue(lib.tracks.isEmpty())

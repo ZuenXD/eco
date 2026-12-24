@@ -48,6 +48,11 @@ class TikTokPageTest {
         assertEquals(listOf("https://p16.tiktokcdn.com/1.jpeg"), s.coverUrls)
     }
 
+    @Test fun postWithoutAnySoundSaysSo() {
+        val item = """{"id":"5","author":{"uniqueId":"a"},"music":{"title":"X","playUrl":""},"video":{"playAddr":""},"imagePost":{"images":[]}}"""
+        assertEquals(PageResult.NoSound, parseTikTokPage(page(""""webapp.video-detail":{"itemInfo":{"itemStruct":$item}}""")))
+    }
+
     @Test fun ignoresAddressesOutsideTikTok() {
         val s = found(page(""""webapp.video-detail":{"itemInfo":{"itemStruct":${item.replace("https://v16-webapp-prime.tiktok.com", "https://evil.com")}}}"""))
         assertFalse(s.videoUrls.any { "evil" in it })

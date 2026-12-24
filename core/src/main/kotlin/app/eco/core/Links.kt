@@ -40,3 +40,15 @@ fun findTikTokUrl(text: String): String? = linkPattern.findAll(text.take(10_000)
         .replace(Regex("^https?://", RegexOption.IGNORE_CASE), "")
     "https://$bare".takeIf { Hosts.isTikTokSite(it) && URI(it).rawPath.orEmpty().length > 1 }
 }.firstOrNull { it != null }
+
+private val photoPath = Regex("/(@[^/]*)/photo/([0-9]+)/?")
+
+/**
+ * TikTok only includes the sound in its answer when a photo post is asked for as if it were a video.
+ * Returns that address, or null when [url] is not a photo post.
+ */
+fun photoPostAsVideo(url: String): String? {
+    if (!Hosts.isTikTokSite(url)) return null
+    val (user, id) = photoPath.matchEntire(URI(url).rawPath.orEmpty())?.destructured ?: return null
+    return "https://www.tiktok.com/$user/video/$id"
+}

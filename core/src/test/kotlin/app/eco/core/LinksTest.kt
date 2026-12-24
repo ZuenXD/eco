@@ -27,6 +27,13 @@ class LinksTest {
         )) assertNull(bad, findTikTokUrl(bad))
     }
 
+    @Test fun photoPostsAreAskedForAsVideos() {
+        assertEquals("https://www.tiktok.com/@a.b_1/video/7240568259186019630",
+            photoPostAsVideo("https://www.tiktok.com/@a.b_1/photo/7240568259186019630?_r=1&_t=ZM"))
+        assertNull(photoPostAsVideo("https://www.tiktok.com/@a/video/7240568259186019630"))
+        assertNull(photoPostAsVideo("https://evil.com/@a/photo/7240568259186019630"))
+    }
+
     @Test fun allowsOnlyKnownHttpsHosts() {
         assertTrue(Hosts.isTikTok("https://v16-webapp-prime.tiktok.com/video/tos/a?x=1"))
         assertTrue(Hosts.isTikTok("https://p16-sign-va.tiktokcdn.com/a.jpeg"))
