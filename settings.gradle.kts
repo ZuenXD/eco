@@ -24,4 +24,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "Eco"
-include(":core")
+include(":core", ":app")

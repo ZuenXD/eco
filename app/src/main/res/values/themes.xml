@@ -1,0 +1,15 @@
+<resources>
+    <color name="ink">#100E11</color>
+    <color name="accent">#FF7A45</color>
+
+    <style name="Theme.Eco" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ink</item>
+        <item name="android:colorAccent">@color/accent</item>
+    </style>
+
+    <style name="Theme.Eco.Share">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+</resources>
