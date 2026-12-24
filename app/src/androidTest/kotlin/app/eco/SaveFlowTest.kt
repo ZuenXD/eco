@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.eco.core.BadBackupException
+import app.eco.core.Strings
 import app.eco.core.Track
 import app.eco.core.WAVE_BARS
 import app.eco.core.sync.Pairing
@@ -26,7 +27,10 @@ class SaveFlowTest {
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as EcoApp
     private val lib get() = app.repo.library.value
 
-    @Before fun empty() = lib.tracks.forEach(app.repo::delete)
+    @Before fun empty() {
+        Strings.use("es", "es")
+        lib.tracks.forEach(app.repo::delete)
+    }
 
     private fun file(name: String) = Uri.parse("content://fixtures/$name")
 

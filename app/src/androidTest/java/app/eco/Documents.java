@@ -19,8 +19,13 @@ public class Documents extends DocumentsProvider {
 
     /** Same permission that Android gives when a person picks a folder. */
     static void allow(android.content.Context c) {
+        empty(new File(c.getCacheDir(), "documents"));
         c.grantUriPermission("app.eco.sonidos", DocumentsContract.buildTreeDocumentUri(AUTHORITY, "root"),
             Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+    }
+    private static void empty(File folder) {
+        File[] all = folder.listFiles();
+        if (all != null) for (File f : all) { empty(f); f.delete(); }
     }
     @Override public boolean onCreate() { root().mkdirs(); return true; }
     private File root() { return new File(getContext().getCacheDir(), "documents"); }

@@ -15,6 +15,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,6 +62,8 @@ private fun tintOf(bitmap: Bitmap): Color {
 
 @Composable
 fun rememberCover(file: File?, small: Boolean = false): Cover? {
+    // Previews and drawn tests show a single moment, so there it is read at once.
+    if (LocalInspectionMode.current) return remember(file, small) { file?.let { loadCover(it, small) } }
     val key = file?.let { "${it.path}|$small" }
     val cover by produceState(key?.let(CoverCache::get), key) {
         value = key?.let(CoverCache::get)
