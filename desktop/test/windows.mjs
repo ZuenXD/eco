@@ -34,7 +34,8 @@ try {
   await page.screenshot({ path: join(pictures, "windows-inicio.png") });
   for (const [i, [file]] of sounds.entries()) {
     await page.locator("#page .row .open").nth(i).click();
-    await page.waitForFunction(() => { const a = document.getElementById("audio"); return !a.paused && a.currentTime > 1; }, null, { timeout: 20000 });
+    // The first one long enough to count for the summary, which leaves out anything under five seconds.
+    await page.waitForFunction((s) => { const a = document.getElementById("audio"); return !a.paused && a.currentTime > s; }, i === 0 ? 6 : 1, { timeout: 30000 });
     console.log("suena", file);
   }
   await page.click("#b-lyrics");
