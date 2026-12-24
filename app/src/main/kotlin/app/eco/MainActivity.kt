@@ -39,13 +39,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val dark = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(dark, dark)
-        player = PlayerConnection(this)
+        player = PlayerConnection(this).apply { connect() }
         val ui = EcoUi(eco.repo, player, eco.lyrics, ::pasteLink) { picker.launch(arrayOf("video/*", "audio/*")) }
         setContent { EcoTheme { EcoApp(ui) { toast("No se ha podido reproducir este sonido.") } } }
     }
 
-    override fun onStart() { super.onStart(); player.connect() }
-    override fun onStop() { player.disconnect(); super.onStop() }
+    override fun onDestroy() { player.disconnect(); super.onDestroy() }
 
     private fun pasteLink() {
         val text = getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()

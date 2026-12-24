@@ -24,8 +24,13 @@ class Draft(
     val artist: String,
     val cover: File?,
     val alreadySaved: Boolean,
+    /** File chosen from the phone, copied while the card is open. */
+    private val copy: File? = null,
     internal val fetchAudio: (File) -> File,
-)
+) {
+    /** Removes the working copies when the person closes the card without saving. */
+    fun discard() { cover?.delete(); copy?.delete() }
+}
 
 class SoundSaver(private val context: Context, private val repo: Repository) {
     private val work = File(context.cacheDir, "work")
@@ -46,13 +51,18 @@ class SoundSaver(private val context: Context, private val repo: Repository) {
             throw SaveException("No se puede abrir ese archivo.")
         val copy = temp()
         val input = context.contentResolver.openInputStream(uri) ?: throw SaveException("No se puede abrir ese archivo.")
-        input.use { i -> copy.outputStream().use { copyLimited(i, it, MAX_FILE) } }
-        if (!hasAudio(copy)) throw NoAudioException()
+        try {
+            input.use { i -> copy.outputStream().use { copyLimited(i, it, MAX_FILE) } }
+            if (!hasAudio(copy)) throw NoAudioException()
+        } catch (e: IOException) {
+            copy.delete()
+            throw e
+        }
         val info = readInfo(copy, wantPicture = true)
         val name = displayName(uri)?.substringBeforeLast('.')?.takeIf { n -> n.any { it.isLetter() } && !Regex("[0-9a-f]{16,}.*").matches(n) }
         val id = "f-${sha256(copy).take(24)}"
         Draft(id, (info.title ?: name ?: "Sonido guardado").take(120), (info.artist ?: "Desde tu móvil").take(120),
-            info.picture?.let { p -> temp().also { saveSquareCover(p, it) } }, repo.library.value.track(id) != null) { copy }
+            info.picture?.let { p -> temp().also { saveSquareCover(p, it) } }, repo.library.value.track(id) != null, copy) { copy }
     }
 
     suspend fun save(draft: Draft, title: String, artist: String, playlistId: String?): Unit = guarded {
@@ -80,6 +90,8 @@ class SoundSaver(private val context: Context, private val repo: Repository) {
             parseTikTokPage(http.getText(url, headers).body)
         } catch (e: UnknownHostException) {
             throw e
+        } catch (e: BlockedAddressException) {
+            throw SaveException("Ese enlace lleva a una página que no es de TikTok.")
         } catch (e: IOException) {
             PageResult.Unreadable
         }

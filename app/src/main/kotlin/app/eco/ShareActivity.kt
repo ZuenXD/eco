@@ -65,6 +65,8 @@ class ShareModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    override fun onCleared() { (state as? CardState.Ready)?.draft?.discard() }
+
     private fun failed(e: SaveException) = CardState.Failed(e.message.orEmpty(), e.suggestFile)
 }
 

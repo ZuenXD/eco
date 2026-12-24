@@ -1,6 +1,7 @@
 package app.eco.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -23,6 +24,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.Player
 import app.eco.PlayerConnection
 import app.eco.core.Track
@@ -30,13 +34,17 @@ import kotlinx.coroutines.delay
 
 /** Playback position, refreshed only while this is on screen. */
 @Composable
-private fun rememberPosition(player: PlayerConnection): Long {
-    var position by remember { mutableLongStateOf(player.position) }
+private fun rememberPosition(player: PlayerConnection): LongState {
+    val state = remember { mutableLongStateOf(player.position) }
+    var position by state
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(player.currentId, player.isPlaying) {
-        do { position = player.position; delay(250) } while (player.isPlaying)
-        position = player.position
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            do { position = player.position; delay(250) } while (player.isPlaying)
+            position = player.position
+        }
     }
-    return position
+    return state
 }
 
 @Composable
@@ -56,9 +64,11 @@ fun MiniPlayer(ui: EcoUi, track: Track, onOpen: () -> Unit) {
                 Icon(if (ui.player.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (ui.player.isPlaying) "Pausar" else "Reproducir", Modifier.size(32.dp))
             }
         }
-        val total = ui.player.duration.takeIf { it > 0 } ?: track.durationMs
-        Box(Modifier.fillMaxWidth().height(2.dp).background(Paper.copy(alpha = 0.2f))) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(if (total > 0) (position.toFloat() / total).coerceIn(0f, 1f) else 0f).background(Paper))
+        val total = track.durationMs.coerceAtLeast(1)
+        // Reads the position while drawing, so progress repaints this line and nothing else.
+        Canvas(Modifier.fillMaxWidth().height(2.dp)) {
+            drawRect(Paper.copy(alpha = 0.2f))
+            drawRect(Paper, size = size.copy(width = size.width * (position.longValue.toFloat() / total).coerceIn(0f, 1f)))
         }
     }
 }
@@ -99,7 +109,7 @@ fun NowPlaying(ui: EcoUi, track: Track, onClose: () -> Unit) {
 
 @Composable
 private fun SeekBar(player: PlayerConnection, track: Track) {
-    val position = rememberPosition(player)
+    val position by rememberPosition(player)
     val total = (player.duration.takeIf { it > 0 } ?: track.durationMs).coerceAtLeast(1)
     var dragging by remember(track.id) { mutableStateOf<Float?>(null) }
     val shown = dragging ?: (position.toFloat() / total).coerceIn(0f, 1f)

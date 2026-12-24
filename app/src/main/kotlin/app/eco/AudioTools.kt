@@ -50,6 +50,9 @@ fun extractAudio(source: File, target: File): Boolean {
     } catch (e: IllegalStateException) {
         target.delete()
         return false
+    } catch (e: IllegalArgumentException) {
+        target.delete()
+        return false
     } catch (e: Throwable) {
         target.delete()
         throw e
