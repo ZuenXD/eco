@@ -32,7 +32,7 @@ fun countLabel(n: Int) = if (n == 1) "1 sonido" else "$n sonidos"
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun TrackRow(track: Track, cover: File?, playing: Boolean, onPlay: () -> Unit, onMenu: () -> Unit) {
+fun TrackRow(track: Track, cover: File?, playing: Boolean, repeated: Boolean, onPlay: () -> Unit, onMenu: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().combinedClickable(onClickLabel = "Reproducir", onLongClickLabel = "Opciones", onLongClick = onMenu, onClick = onPlay)
             .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
@@ -45,6 +45,7 @@ fun TrackRow(track: Track, cover: File?, playing: Boolean, onPlay: () -> Unit, o
                 if (track.favorite) Icon(Icons.Rounded.Favorite, "Favorito", Modifier.padding(end = 4.dp).size(13.dp), tint = Accent)
                 Text("${track.artist} · ${formatTime(track.durationMs)}", style = MaterialTheme.typography.bodyMedium, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            if (repeated) Text("Audio repetido", style = MaterialTheme.typography.bodySmall, color = Accent)
         }
         IconButton(onMenu) { Icon(Icons.Rounded.MoreVert, "Opciones de ${track.title}", tint = Muted) }
     }

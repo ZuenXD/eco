@@ -1,5 +1,7 @@
 package app.eco.core
 
+import kotlinx.serialization.Serializable
+
 /** File extension that other players expect, judged by the first bytes of the audio. */
 fun audioExtension(start: ByteArray): String {
     fun at(i: Int) = start.getOrElse(i) { 0 }.toInt() and 0xFF
@@ -41,3 +43,7 @@ fun playlistFile(tracks: List<Track>, names: Map<String, String>): String = buil
         append(names.getValue(t.id)).append('\n')
     }
 }
+
+/** Names given at the last export, to rename instead of repeat when a title changes. */
+@Serializable
+data class Exported(val folder: String = "", val names: Map<String, String> = emptyMap())

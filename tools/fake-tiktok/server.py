@@ -26,6 +26,8 @@ class H(http.server.BaseHTTPRequestHandler):
             if 'human=1' in ck: return self.out(200,page('88','wait'),Set_Cookie='tt_chain_token=abc; Domain=.tiktok.com; Path=/; Secure')
             return self.out(200,b"<html>Please wait...<img src='https://example.com/track.gif'><script>document.cookie='human=1; domain=.tiktok.com; path=/; secure';setTimeout(function(){location.reload()},300)</script></html>")
         if p=='/@gone/video/99': return self.out(200,data({"webapp.video-detail":{"statusCode":10204}}))
+        if p=='/ZMsong/': return self.out(301,Location=W+'/@tune/video/33')
+        if p=='/@tune/video/33': return self.out(200,page('33','tune',playAddr='https://v16-webapp-prime.tiktok.com/tune.mp4'))
         if p=='/ZMphoto/': return self.out(301,Location=W+'/@pics/photo/55?_r=1&_t=x')
         if p=='/@pics/photo/55': return self.out(200,data({"seo.abtest":{"canonical":W+"/@pics/photo/55"}}))
         if p=='/@pics/video/55': return self.out(200,page('55','pics',playAddr='',duration=0))
@@ -37,7 +39,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if p=='/v.mp4':
             if 'tt_chain_token=abc' not in ck or 'tiktok.com' not in self.headers.get('Referer',''): return self.out(403)
             return self.out(200,f('v.mp4'),'video/mp4')
-        if p in('/silent.mp4','/song.mp3','/c1.jpg'): return self.out(200,f(p[1:]),'application/octet-stream')
+        if p in('/tune.mp4','/silent.mp4','/song.mp3','/c1.jpg'): return self.out(200,f(p[1:]),'application/octet-stream')
         if p=='/api/search': return self.out(200,json.dumps([{"trackName":"Die For You","artistName":"Ana","albumName":"x","plainLyrics":"Primera línea\nSegunda línea"}]).encode(),'application/json')
         self.out(404)
 def dns():

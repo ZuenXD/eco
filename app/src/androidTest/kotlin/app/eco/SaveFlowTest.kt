@@ -6,7 +6,9 @@ import android.media.MediaFormat
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.eco.core.BadBackupException
 import app.eco.core.Track
+import app.eco.core.sync.Pairing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -28,7 +30,7 @@ class SaveFlowTest {
     private fun file(name: String) = Uri.parse("content://fixtures/$name")
 
     private fun save(make: suspend () -> Draft): Track = runBlocking {
-        val d = make(); app.saver.save(d, d.title, d.artist, null); lib.track(d.trackId)!!
+        val d = make(); app.saver.save(d, d.title, d.artist, null, evenIfRepeated = true); lib.track(d.trackId)!!
     }
 
     private fun failure(make: suspend () -> Unit): String = runBlocking {
@@ -148,6 +150,81 @@ class SaveFlowTest {
                 p.forget(a.id); p.disconnect()
             }
         }
+    }
+
+    @Test fun warnsBeforeSavingTheSameAudioAndMarksCopies() {
+        val first = save { app.saver.fromLink("https://vm.tiktok.com/ZMsong/") }
+        val again = runBlocking { app.saver.fromFile(file("tune_low.mp3")) }
+        val warning = runBlocking { runCatching { app.saver.save(again, "otra", "x", null) }.exceptionOrNull() }
+        assertEquals(first.id, (warning as RepeatedException).original.id)
+        assertEquals(1, lib.tracks.size)
+        val copy = save { again }
+        val fast = save { app.saver.fromFile(file("tune_fast.m4a")) }
+        runBlocking { withTimeout(120_000) { while (app.repo.print(fast).length() == 0L || app.repeats.repeated.value.isEmpty()) delay(200) }; delay(1500) }
+        assertEquals(mapOf(copy.id to first.id), app.repeats.repeated.value)
+        app.repo.delete(first)
+        runBlocking { withTimeout(60_000) { while (app.repeats.repeated.value.isNotEmpty()) delay(200) } }
+    }
+
+    @Test fun exportsNormalFilesAndBringsThemBack() = runBlocking {
+        app.contentResolver.getType(Uri.parse("content://fixtures/allow"))
+        val tree = android.provider.DocumentsContract.buildTreeDocumentUri("fixtures.documents", "root")
+        fun names(): Map<String, Long> {
+            val dir = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, "root/Eco")
+            return app.contentResolver.query(dir, arrayOf("_display_name", "_size"), null, null, null)!!.use { c -> buildMap { while (c.moveToNext()) put(c.getString(1), c.getLong(3)) } }
+        }
+        val a = save { app.saver.fromFile(file("v.mp4")) }; val b = save { app.saver.fromFile(file("song.mp3")) }
+        app.repo.update { it.rename(a.id, "Uno: dos?", "Ana").createPlaylist("p-export", "noche").addToPlaylist("p-export", b.id) }
+        assertEquals(2, app.transfer.exportTo(tree))
+        assertEquals(setOf("Ana - Uno dos.m4a", "Ana - Canción mp3.mp3", "noche.m3u8", "Eco-copia.zip"), names().keys)
+        assertEquals(app.repo.audio(a).length(), names()["Ana - Uno dos.m4a"])
+        app.repo.update { it.rename(a.id, "Tres", "Ana") }
+        app.transfer.exportTo(tree)
+        assertEquals(setOf("Ana - Tres.m4a", "Ana - Canción mp3.mp3", "noche.m3u8", "Eco-copia.zip"), names().keys)
+        val zip = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, "root/Eco/Eco-copia.zip")
+        assertEquals(0, app.transfer.restoreFrom(zip))
+        lib.tracks.forEach(app.repo::delete); app.repo.update { it.deletePlaylist("p-export") }
+        assertEquals(2, app.transfer.restoreFrom(zip))
+        assertEquals("Tres", lib.track(a.id)!!.title); assertEquals(listOf(b.id), lib.playlist("p-export")!!.trackIds)
+        assertEquals(listOf("audio/mp4a-latm"), mimes(lib.track(a.id)!!)); assertTrue(app.repo.cover(lib.track(a.id)!!)!!.isFile)
+        app.repo.update { it.deletePlaylist("p-export") }
+        assertThrows(BadBackupException::class.java) { runBlocking { app.transfer.restoreFrom(file("v.mp4")) } }
+        Unit
+    }
+
+    /** The real server, with the certificate from Android's own key store. */
+    @Test fun computerPairsAndSyncsOverTls() {
+        val t = save { app.saver.fromFile(file("v.mp4")) }
+        app.repo.updateComputers { emptyList() }
+        val main = InstrumentationRegistry.getInstrumentation()
+        main.runOnMainSync { app.link.start { java.net.InetAddress.getByName("127.0.0.1") } }
+        fun on() = app.link.state as ComputerLink.State.On
+        runBlocking { withTimeout(20_000) { while (on().code.isEmpty()) delay(100) } }
+        val seen = arrayOfNulls<ByteArray>(1)
+        val ssl = javax.net.ssl.SSLContext.getInstance("TLS").apply { init(null, arrayOf(object : javax.net.ssl.X509TrustManager {
+            override fun checkClientTrusted(c: Array<java.security.cert.X509Certificate>, a: String) = Unit
+            override fun checkServerTrusted(c: Array<java.security.cert.X509Certificate>, a: String) { seen[0] = Pairing.sha256(c[0].encoded) }
+            override fun getAcceptedIssuers() = emptyArray<java.security.cert.X509Certificate>()
+        }), null) }
+        fun call(path: String, body: String?, token: String?): ByteArray {
+            val c = java.net.URL("https://127.0.0.1:47813$path").openConnection() as javax.net.ssl.HttpsURLConnection
+            c.sslSocketFactory = ssl.socketFactory; c.setHostnameVerifier { _, _ -> true }
+            if (token != null) c.setRequestProperty("Authorization", "Bearer $token")
+            if (body != null) { c.doOutput = true; c.outputStream.use { it.write(body.toByteArray()) } }
+            return c.inputStream.readBytes()
+        }
+        runCatching { call("/", null, null) }
+        val b64 = java.util.Base64.getEncoder(); val nonce = ByteArray(32) { 7 }; val print = seen[0]!!
+        val key = Pairing.key(on().code, print)
+        val answer = String(call("/pair", """{"id":"${"a".repeat(32)}","name":"PC","nonce":"${b64.encodeToString(nonce)}","proof":"${b64.encodeToString(Pairing.proof(key, "pc", nonce, print))}"}""", null))
+        val token = Regex("\"token\":\"([^\"]+)").find(answer)!!.groupValues[1]
+        val sync = String(call("/sync", """{"ops":[{"type":"favorite","trackId":"${t.id}","value":true}],"listening":{"2020":120000}}""", token))
+        assertTrue(t.id in sync); assertTrue(lib.track(t.id)!!.favorite); assertEquals(2, app.repo.listening.value.minutes(2020))
+        assertArrayEquals(app.repo.audio(t).readBytes(), call("/file/${t.audioFile}", null, token))
+        assertEquals("PC", app.repo.computers.value.single().name)
+        main.runOnMainSync { app.link.stop() }
+        assertTrue(runCatching { call("/sync", "{}", token) }.isFailure)
+        app.repo.updateComputers { emptyList() }
     }
 
     @Test fun findsLyrics() = runBlocking {

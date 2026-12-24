@@ -1,0 +1,124 @@
+package app.eco
+
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.eco.core.Library
+import app.eco.core.Listening
+import app.eco.core.sync.Computer
+import app.eco.core.sync.Pairing
+import app.eco.core.sync.SYNC_PORT
+import app.eco.core.sync.SyncData
+import app.eco.core.sync.SyncEvent
+import app.eco.core.sync.SyncServer
+import java.math.BigInteger
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.util.Date
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.security.auth.x500.X500Principal
+
+/** The certificate that identifies this phone to its computers. The private key never leaves Android's key store. */
+object PhoneIdentity {
+    private const val ALIAS = "eco-sync"
+
+    fun open(address: InetAddress, port: Int): Pair<ServerSocket, ByteArray> {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (!store.containsAlias(ALIAS)) create()
+        val managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(store, null) }.keyManagers
+        val ssl = SSLContext.getInstance("TLS").apply { init(managers, null, null) }
+        val socket = ssl.serverSocketFactory.createServerSocket(port, 20, address)
+        return socket to Pairing.sha256(store.getCertificate(ALIAS).encoded)
+    }
+
+    private fun create() = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").run {
+        initialize(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
+            .setKeySize(256)
+            .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
+            .setCertificateSubject(X500Principal("CN=Eco"))
+            .setCertificateSerialNumber(BigInteger.ONE)
+            .setCertificateNotBefore(Date(1_600_000_000_000)).setCertificateNotAfter(Date(3_000_000_000_000))
+            .build())
+        generateKeyPair()
+        Unit
+    }
+}
+
+/** This phone's address in the home network, never the one of mobile data. */
+fun homeAddress(): InetAddress? = runCatching {
+    NetworkInterface.getNetworkInterfaces().toList()
+        .filter { it.isUp && !it.isLoopback && !it.isPointToPoint && Regex("(wlan|swlan|ap|eth).*").matches(it.name) }
+        .sortedBy { if (it.name.startsWith("wlan")) 0 else 1 }
+        .flatMap { it.inetAddresses.toList() }.firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
+}.getOrNull()
+
+/** Lets the computer in, only between [start] and [stop]. */
+class ComputerLink(private val repo: Repository, private val repeated: () -> Set<String>) {
+    sealed interface State {
+        data object Off : State
+        data object NoWifi : State
+        data object Failed : State
+        data class On(val code: String, val address: String, val note: String) : State
+    }
+
+    var state by mutableStateOf<State>(State.Off); private set
+    private val main = Handler(Looper.getMainLooper())
+    private var server: SyncServer? = null
+    private var address: InetAddress? = null
+
+    /** Also called now and then while open, to follow a change of wifi. */
+    fun start(find: () -> InetAddress? = ::homeAddress) {
+        val now = find()
+        if (server != null && now == address) return
+        close()
+        address = now
+        if (now == null) { state = State.NoWifi; return }
+        state = try {
+            val (socket, fingerprint) = PhoneIdentity.open(now, SYNC_PORT)
+            State.On("", now.hostAddress.orEmpty(), "Esperando al ordenador…").also {
+                server = SyncServer(socket, fingerprint, data) { e -> main.post { show(e) } }.apply { start() }
+            }
+        } catch (e: Exception) {
+            State.Failed
+        }
+    }
+
+    fun stop() { close(); state = State.Off }
+
+    fun forget(computer: Computer) = repo.updateComputers { list -> list.filter { it.id != computer.id } }
+
+    private fun close() { server?.close(); server = null; address = null }
+
+    private fun show(e: SyncEvent) {
+        val on = state as? State.On ?: return
+        state = when (e) {
+            is SyncEvent.NewCode -> on.copy(code = e.code)
+            is SyncEvent.Paired -> on.copy(note = "${e.computer} vinculado")
+            is SyncEvent.Sending -> on.copy(note = "Enviando sonidos a ${e.computer}…")
+            is SyncEvent.Synced -> on.copy(note = "Sincronizado con ${e.computer}")
+            is SyncEvent.Done -> on.copy(note = "${e.computer} está al día")
+        }
+    }
+
+    private val data = object : SyncData {
+        override val phoneName = "${Build.MANUFACTURER} ${Build.MODEL}".replaceFirstChar(Char::uppercase).take(60)
+        override fun library() = repo.library.value
+        override fun listening() = repo.listening.value
+        override fun repeated() = this@ComputerLink.repeated()
+        override fun file(name: String) = repo.newFile(name)
+        override fun computers() = repo.computers.value
+        override fun saveComputer(computer: Computer) = repo.updateComputers { list -> list.filter { it.id != computer.id } + computer }
+        override fun update(change: (Library) -> Library) = repo.update(change)
+        override fun updateListening(change: (Listening) -> Listening) = repo.updateListening(change)
+    }
+}

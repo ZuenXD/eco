@@ -81,7 +81,7 @@ fun HomeScreen(ui: EcoUi, library: Library, open: (String) -> Unit) {
         }
         item { SectionTitle("Tus sonidos") }
         items(library.tracks, key = { it.id }) { t ->
-            TrackRow(t, ui.cover(t), ui.player.currentId == t.id, { ui.player.play(library.tracks, t.id) }) { ui.overlay = Overlay.TrackMenu(t.id, null) }
+            TrackRow(t, ui.cover(t), ui.player.currentId == t.id, t.id in ui.repeated, { ui.player.play(library.tracks, t.id) }) { ui.overlay = Overlay.TrackMenu(t.id, null) }
         }
     }
 }
@@ -133,7 +133,7 @@ fun SearchScreen(ui: EcoUi, library: Library) {
             found.isEmpty() -> EmptyNote("Nada con «${query.trim()}»", "Prueba con otra palabra.")
             else -> LazyColumn(contentPadding = PaddingValues(vertical = 10.dp)) {
                 items(found, key = { it.id }) { t ->
-                    TrackRow(t, ui.cover(t), ui.player.currentId == t.id, { ui.player.play(found, t.id) }) { ui.overlay = Overlay.TrackMenu(t.id, null) }
+                    TrackRow(t, ui.cover(t), ui.player.currentId == t.id, t.id in ui.repeated, { ui.player.play(found, t.id) }) { ui.overlay = Overlay.TrackMenu(t.id, null) }
                 }
             }
         }
@@ -146,6 +146,15 @@ fun LibraryScreen(ui: EcoUi, library: Library, open: (String) -> Unit) = LazyCol
     item { CollectionRow("Favoritos", library.favorites.size, { IconTile(Icons.Rounded.Favorite, 60.dp) }) { open(FAVORITES) } }
     item { CollectionRow("Todos los sonidos", library.tracks.size, { IconTile(Icons.Rounded.GraphicEq, 60.dp) }) { open(ALL) } }
     item { ListeningRow(ui) { open(LISTENING) } }
+    item {
+        Row(Modifier.fillMaxWidth().clickable { open(COMPUTER) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconTile(Icons.Rounded.Computer, 60.dp)
+            Column(Modifier.padding(start = 14.dp)) {
+                Text("Ordenador y copias", style = MaterialTheme.typography.titleMedium)
+                Text("Conectar, exportar y recuperar", color = Muted, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
     items(library.playlists.reversed(), key = { it.id }) { p ->
         val tracks = library.tracksOf(p.id)
         CollectionRow(p.name, tracks.size, { CoverImage(tracks.firstOrNull()?.let(ui::cover), Modifier.size(60.dp), RoundedCornerShape(6.dp)) }) { open(p.id) }
@@ -206,7 +215,7 @@ fun CollectionScreen(ui: EcoUi, library: Library, id: String, back: () -> Unit) 
             EmptyNote("Aquí no hay nada todavía", if (id == FAVORITES) "Toca el corazón de un sonido para verlo aquí." else "En las opciones de un sonido, elige «Añadir a una playlist».")
         }
         items(tracks, key = { it.id }) { t ->
-            TrackRow(t, ui.cover(t), ui.player.currentId == t.id, { ui.player.play(tracks, t.id) }) { ui.overlay = Overlay.TrackMenu(t.id, playlist?.id) }
+            TrackRow(t, ui.cover(t), ui.player.currentId == t.id, t.id in ui.repeated, { ui.player.play(tracks, t.id) }) { ui.overlay = Overlay.TrackMenu(t.id, playlist?.id) }
         }
     }
 }

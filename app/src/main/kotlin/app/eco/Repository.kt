@@ -1,13 +1,16 @@
 package app.eco
 
 import app.eco.core.Library
+import app.eco.core.JsonFile
 import app.eco.core.LibraryFile
 import app.eco.core.Listening
 import app.eco.core.ListeningFile
 import app.eco.core.Track
+import app.eco.core.sync.Computer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -24,15 +27,29 @@ class Repository(private val dir: File) {
     private val listeningState = MutableStateFlow(listeningFile.load())
     val listening: StateFlow<Listening> = listeningState.asStateFlow()
 
+    private val computersFile = JsonFile(File(dir, "computers.json"), ListSerializer(Computer.serializer()), emptyList())
+    private val computersState = MutableStateFlow(computersFile.load())
+    val computers: StateFlow<List<Computer>> = computersState.asStateFlow()
+
     @Synchronized
-    fun addListening(ms: Long) {
-        val next = listeningState.value.add(ms, System.currentTimeMillis())
+    fun updateComputers(change: (List<Computer>) -> List<Computer>) {
+        val next = change(computersState.value)
+        computersState.value = next
+        disk.execute { runCatching { computersFile.save(next) } }
+    }
+
+    fun addListening(ms: Long) = updateListening { it.add(ms, System.currentTimeMillis()) }
+
+    @Synchronized
+    fun updateListening(change: (Listening) -> Listening) {
+        val next = change(listeningState.value)
         listeningState.value = next
         disk.execute { runCatching { listeningFile.save(next) } }
     }
 
     fun audio(track: Track) = File(dir, track.audioFile)
     fun cover(track: Track) = track.coverFile?.let { File(dir, it) }
+    fun print(track: Track) = File(dir, "${track.id}.print")
     fun newFile(name: String) = File(dir, name)
 
     @Synchronized
@@ -47,5 +64,6 @@ class Repository(private val dir: File) {
         update { it.delete(track.id) }
         audio(track).delete()
         cover(track)?.delete()
+        print(track).delete()
     }
 }

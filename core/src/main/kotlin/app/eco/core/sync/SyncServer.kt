@@ -22,6 +22,7 @@ interface SyncData {
     val phoneName: String
     fun library(): Library
     fun listening(): Listening
+    fun repeated(): Set<String>
     fun file(name: String): File
     fun computers(): List<Computer>
     fun saveComputer(computer: Computer)
@@ -33,6 +34,8 @@ sealed interface SyncEvent {
     data class NewCode(val code: String) : SyncEvent
     data class Paired(val computer: String) : SyncEvent
     data class Synced(val computer: String) : SyncEvent
+    /** The computer says it has every file. */
+    data class Done(val computer: String) : SyncEvent
     data class Sending(val computer: String, val file: String) : SyncEvent
 }
 
@@ -137,6 +140,7 @@ class SyncServer(
         return when {
             r.method == "POST" && r.path == "/sync" -> sync(computer, r, out)
             r.method == "GET" && r.path.startsWith("/file/") -> sendFile(computer, r.path.removePrefix("/file/"), out)
+            r.method == "POST" && r.path == "/done" -> { onEvent(SyncEvent.Done(computer.name)); reply(out, SyncRequest.serializer(), SyncRequest()) }
             else -> reply(out, 404)
         }
     }
@@ -174,7 +178,7 @@ class SyncServer(
         val library = data.library()
         val files = names(library).map { it to data.file(it) }.filter { it.second.isFile }.associate { it.first to it.second.length() }
         onEvent(SyncEvent.Synced(computer.name))
-        return reply(out, SyncAnswer.serializer(), SyncAnswer(data.phoneName, library, data.listening().without(computer.id), files))
+        return reply(out, SyncAnswer.serializer(), SyncAnswer(data.phoneName, library, data.listening().without(computer.id), files, data.repeated()))
     }
 
     private fun sendFile(computer: Computer, name: String, out: OutputStream): Boolean {

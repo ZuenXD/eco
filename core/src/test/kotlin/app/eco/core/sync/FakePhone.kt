@@ -38,6 +38,7 @@ class FakePhone(val dir: File, var lib: Library, port: Int = 0, address: InetAdd
     override val phoneName = "Móvil de prueba"
     override fun library() = lib
     override fun listening() = heard
+    override fun repeated() = setOf("s2")
     override fun file(name: String) = File(dir, name)
     override fun computers() = paired.values.toList()
     override fun saveComputer(computer: Computer) { paired[computer.id] = computer }

@@ -3,9 +3,11 @@ package app.eco.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.eco.ComputerLink
 import app.eco.LyricsFinder
 import app.eco.PlayerConnection
 import app.eco.Repository
+import app.eco.Transfer
 import app.eco.core.Track
 import java.util.UUID
 
@@ -15,6 +17,9 @@ const val FAVORITES = "favorites"
 
 /** The listening-time screen. */
 const val LISTENING = "listening"
+
+/** The screen for the computer and the copies. */
+const val COMPUTER = "computer"
 
 sealed interface Overlay {
     data class TrackMenu(val trackId: String, val playlistId: String?) : Overlay
@@ -26,6 +31,7 @@ sealed interface Overlay {
     data class DeletePlaylist(val playlistId: String) : Overlay
     data class FindLyrics(val trackId: String) : Overlay
     data class WriteLyrics(val trackId: String) : Overlay
+    data class ForgetComputer(val id: String) : Overlay
     data object AddSound : Overlay
 }
 
@@ -36,8 +42,15 @@ class EcoUi(
     val lyrics: LyricsFinder,
     val pasteLink: () -> Unit,
     val pickFile: () -> Unit,
+    val link: ComputerLink,
+    val transfer: Transfer,
+    val exportMusic: () -> Unit,
+    val restoreCopy: () -> Unit,
 ) {
     var overlay by mutableStateOf<Overlay?>(null)
+
+    /** Repeated sounds, each with the one it repeats. */
+    var repeated by mutableStateOf(emptyMap<String, String>())
 
     fun cover(t: Track) = repo.cover(t)
 

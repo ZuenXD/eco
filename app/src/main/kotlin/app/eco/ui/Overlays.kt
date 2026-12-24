@@ -57,6 +57,9 @@ fun Overlays(ui: EcoUi, library: Library) {
         is Overlay.DeleteTrack -> library.track(o.trackId)?.let { t ->
             ConfirmDialog("¿Eliminar «${t.title}»?", "Se borrará del móvil. Si el TikTok ya no existe, no podrás recuperarlo.", "Eliminar", close) { ui.delete(t); close() }
         }
+        is Overlay.ForgetComputer -> ui.repo.computers.value.find { it.id == o.id }?.let { c ->
+            ConfirmDialog("¿Desvincular «${c.name}»?", "Dejará de ponerse al día. Los sonidos que ya tenga allí no se borran.", "Desvincular", close) { ui.link.forget(c); close() }
+        }
         is Overlay.FindLyrics -> library.track(o.trackId)?.let { FindLyrics(ui, it, close) }
         is Overlay.WriteLyrics -> library.track(o.trackId)?.let { WriteLyrics(ui, it, close) }
     }
@@ -75,6 +78,7 @@ private fun TrackMenu(ui: EcoUi, t: Track, playlistId: String?, close: () -> Uni
         Column(Modifier.padding(start = 14.dp)) {
             Text(t.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(t.artist, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ui.repeated[t.id]?.let(ui.repo.library.value::track)?.let { Text("Suena igual que «${it.title}»", color = Accent, style = MaterialTheme.typography.bodySmall) }
         }
     }
     HorizontalDivider()

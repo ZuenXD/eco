@@ -17,6 +17,9 @@ import java.util.UUID
 /** Problem with a message meant for the person using the app. */
 class SaveException(message: String, val suggestFile: Boolean = false) : Exception(message)
 
+/** The sound is already saved, under [original]. */
+class RepeatedException(val original: Track) : Exception()
+
 /** A sound that has been recognised but not saved yet. */
 class Draft(
     val trackId: String,
@@ -28,11 +31,15 @@ class Draft(
     private val copy: File? = null,
     internal val fetchAudio: (File) -> File,
 ) {
+    /** The audio, once fetched, so that saving after a warning does not download it twice. */
+    internal var audio: File? = null
+    internal var print: SoundPrint? = null
+
     /** Removes the working copies when the person closes the card without saving. */
-    fun discard() { cover?.delete(); copy?.delete() }
+    fun discard() { cover?.delete(); copy?.delete(); audio?.delete() }
 }
 
-class SoundSaver(private val context: Context, private val repo: Repository) {
+class SoundSaver(private val context: Context, private val repo: Repository, private val repeats: RepeatFinder) {
     private val work = File(context.cacheDir, "work")
 
     fun clearLeftovers() { work.deleteRecursively() }
@@ -65,21 +72,24 @@ class SoundSaver(private val context: Context, private val repo: Repository) {
             info.picture?.let { p -> temp().also { saveSquareCover(p, it) } }, repo.library.value.track(id) != null, copy) { copy }
     }
 
-    suspend fun save(draft: Draft, title: String, artist: String, playlistId: String?): Unit = guarded {
+    /** Throws [RepeatedException] when the same audio is already saved, unless [evenIfRepeated]. */
+    suspend fun save(draft: Draft, title: String, artist: String, playlistId: String?, evenIfRepeated: Boolean = false): Unit = guarded {
         if (repo.library.value.track(draft.trackId) == null) {
-            val source = draft.fetchAudio(temp())
-            val m4a = temp()
-            val audio = if (extractAudio(source, m4a)) m4a else source
+            val audio = draft.audio ?: run {
+                val source = draft.fetchAudio(temp()); val m4a = temp()
+                if (extractAudio(source, m4a)) m4a.also { source.delete() } else source
+            }.also { draft.audio = it }
+            val print = draft.print ?: repeats.listen(audio).also { draft.print = it }
+            if (!evenIfRepeated) repeats.find(print)?.let { throw RepeatedException(it) }
             val duration = readInfo(audio, wantPicture = false).durationMs
             if (duration <= 0) throw NoAudioException()
             val audioName = "${draft.trackId}.audio"
             move(audio, repo.newFile(audioName))
             val coverName = draft.cover?.let { c -> "${draft.trackId}.jpg".also { move(c, repo.newFile(it)) } }
-            source.delete()
-            repo.update {
-                it.add(Track(draft.trackId, title.trim().ifEmpty { draft.title }, artist.trim().ifEmpty { draft.artist },
-                    audioName, coverName, duration, System.currentTimeMillis()))
-            }
+            val track = Track(draft.trackId, title.trim().ifEmpty { draft.title }, artist.trim().ifEmpty { draft.artist },
+                audioName, coverName, duration, System.currentTimeMillis())
+            repo.print(track).writeBytes(print.toBytes())
+            repo.update { it.add(track) }
         }
         if (playlistId != null) repo.update { it.addToPlaylist(playlistId, draft.trackId) }
     }
@@ -141,6 +151,8 @@ class SoundSaver(private val context: Context, private val repo: Repository) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: SaveException) {
+            throw e
+        } catch (e: RepeatedException) {
             throw e
         } catch (e: UnknownHostException) {
             throw SaveException("Parece que no hay conexión a internet.")

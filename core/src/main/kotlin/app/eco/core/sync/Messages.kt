@@ -31,7 +31,7 @@ fun Library.apply(op: Operation): Library = when (op) {
 @Serializable data class PairRequest(val id: String, val name: String, val nonce: String, val proof: String)
 @Serializable data class PairAnswer(val proof: String, val token: String, val phone: String)
 @Serializable data class SyncRequest(val ops: List<Operation> = emptyList(), val listening: Map<Int, Long> = emptyMap())
-@Serializable data class SyncAnswer(val phone: String, val library: Library, val listening: Map<Int, Long>, val files: Map<String, Long>)
+@Serializable data class SyncAnswer(val phone: String, val library: Library, val listening: Map<Int, Long>, val files: Map<String, Long>, val repeated: Set<String> = emptySet())
 
 /** A computer that was given a key. Only a hash of the key is kept here. */
 @Serializable data class Computer(val id: String, val name: String, val tokenHash: String, val lastSync: Long = 0)

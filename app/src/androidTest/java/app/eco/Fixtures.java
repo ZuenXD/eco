@@ -21,7 +21,7 @@ public class Fixtures extends ContentProvider {
         } catch (IOException e) { throw new FileNotFoundException(e.getMessage()); }
     }
     @Override public Cursor query(Uri u, String[] p, String s, String[] a, String o) { return null; }
-    @Override public String getType(Uri u) { return "video/mp4"; }
+    @Override public String getType(Uri u) { if ("allow".equals(u.getLastPathSegment())) Documents.allow(getContext()); return "video/mp4"; }
     @Override public Uri insert(Uri u, ContentValues v) { return null; }
     @Override public int delete(Uri u, String s, String[] a) { return 0; }
     @Override public int update(Uri u, ContentValues v, String s, String[] a) { return 0; }

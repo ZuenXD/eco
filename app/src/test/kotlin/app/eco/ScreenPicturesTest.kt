@@ -6,9 +6,13 @@ import android.os.Looper
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.eco.core.Library
@@ -50,8 +54,10 @@ class ScreenPicturesTest {
         if (playing != null) {
             state(player, "currentId", playing); state(player, "isPlaying", true)
         }
-        return EcoUi(app.repo, player, app.lyrics, {}, {})
+        return ui(app.repo, player)
     }
+
+    private fun ui(repo: Repository, player: PlayerConnection) = EcoUi(repo, player, app.lyrics, {}, {}, ComputerLink(repo) { emptySet() }, app.transfer, {}, {})
 
     private fun state(p: PlayerConnection, name: String, value: Any) {
         val f = PlayerConnection::class.java.getDeclaredField("$name\$delegate").apply { isAccessible = true }
@@ -87,14 +93,18 @@ class ScreenPicturesTest {
     @Test fun welcome() = picture("1-bienvenida") { EcoApp(ui()) {} }
     @Test fun home() { app.repo.update { lib }; picture("2-inicio") { EcoApp(ui("s0")) {} } }
     @Test fun library() = picture("3-biblioteca") { LibraryScreen(ui(), lib) {} }
-    @Test fun playlist() = picture("4-playlist") { CollectionScreen(ui("s3"), lib, "p1") {} }
+    @Test fun playlist() = picture("4-playlist") { CollectionScreen(ui("s3").apply { repeated = mapOf("s0" to "s4") }, lib, "p1") {} }
     @Test fun player() = picture("5-reproductor") { NowPlaying(ui("s0"), lib.track("s0")!!) {} }
     @Test fun listening() {
         File(app.filesDir, "music").mkdirs()
         File(app.filesDir, "music/listening.json").writeText("""{"years":{"2028":205260000,"2027":741000000,"2026":600000000}}""")
         val repo = Repository(File(app.filesDir, "music"))
-        val ui = EcoUi(repo, PlayerConnection(app), app.lyrics, {}, {})
+        val ui = ui(repo, PlayerConnection(app))
         picture("11-escucha") { ListeningScreen(ui, year = 2028) {} }
+    }
+    @Test fun computer() = picture("12-ordenador") { ComputerScreen(ui()) {} }
+    @Test fun connection() = picture("13-codigo") {
+        Column(Modifier.padding(20.dp)) { Connection(ComputerLink.State.On("K7QM2XPD9F", "192.168.1.34", "Esperando al ordenador…"), linked = false) }
     }
     @Test fun search() = picture("6-buscar") { SearchScreen(ui(), lib) }
     @Test fun trackMenu() = picture("7-menu") { Overlays(ui().apply { overlay = Overlay.TrackMenu("s1", "p1") }, lib) }
@@ -102,5 +112,6 @@ class ScreenPicturesTest {
 
     private val draft get() = Draft("x", "esta parte uff", "@velvet.edits", app.repo.newFile("s2.jpg"), false) { it }
     @Test fun shareReady() = picture("9-guardar") { ShareCard(CardState.Ready(draft), lib.playlists, { _, _, _, _ -> }, {}) }
+    @Test fun shareRepeated() = picture("14-repetido") { ShareCard(CardState.Repeated(draft, "Verano 03") {}, emptyList(), { _, _, _, _ -> }, {}) }
     @Test fun shareFailed() = picture("10-error") { ShareCard(CardState.Failed("TikTok no ha dejado leer este vídeo.", true), emptyList(), { _, _, _, _ -> }, {}) }
 }

@@ -25,7 +25,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import app.eco.core.findTikTokUrl
+import kotlinx.coroutines.launch
 import app.eco.ui.*
 
 class MainActivity : ComponentActivity() {
@@ -35,12 +37,17 @@ class MainActivity : ComponentActivity() {
         if (uri != null) openCard { setType("video/*"); putExtra(Intent.EXTRA_STREAM, uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
     }
 
+    private val folder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { if (it != null) eco.transfer.export(it) }
+    private val copy = registerForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) eco.transfer.restore(it) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val dark = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(dark, dark)
         player = PlayerConnection(this).apply { connect() }
-        val ui = EcoUi(eco.repo, player, eco.lyrics, ::pasteLink) { picker.launch(arrayOf("video/*", "audio/*")) }
+        val ui = EcoUi(eco.repo, player, eco.lyrics, ::pasteLink, { picker.launch(arrayOf("video/*", "audio/*")) }, eco.link, eco.transfer,
+            exportMusic = { folder.launch(null) }, restoreCopy = { copy.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) })
+        lifecycleScope.launch { eco.repeats.repeated.collect { ui.repeated = it } }
         setContent { EcoTheme { EcoApp(ui) { toast("No se ha podido reproducir este sonido.") } } }
     }
 
@@ -91,6 +98,7 @@ fun EcoApp(ui: EcoUi, onPlayError: () -> Unit) {
         Box(Modifier.fillMaxSize().padding(padding)) {
             val id = collection
             when {
+                id == COMPUTER -> ComputerScreen(ui) { collection = null }
                 id == LISTENING -> ListeningScreen(ui) { collection = null }
                 id != null -> CollectionScreen(ui, library, id) { collection = null }
                 tab == "search" -> SearchScreen(ui, library)

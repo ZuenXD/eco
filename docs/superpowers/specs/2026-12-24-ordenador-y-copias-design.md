@@ -18,7 +18,7 @@ TikTok solo incluye la música si la publicación se pide con `/video/`. Se pide
   ambos lados demuestran que la conocen con un HMAC ligado al certificado, así un intermediario no puede colarse.
   Cinco fallos cambian el código. Después el ordenador guarda la huella del certificado y una llave propia de 256 bits.
 - El ordenador busca el móvil en la última dirección conocida y, si no, en la red local; también se puede escribir a mano.
-- **Rutas:** `POST /pair`, `POST /sync`, `GET /file/<nombre>` (solo archivos de la biblioteca).
+- **Rutas:** `POST /pair`, `POST /sync`, `GET /file/<nombre>` (solo archivos de la biblioteca), `POST /done` (aviso de que ya está todo).
 - En `/sync` el ordenador manda sus cambios pendientes (favoritos y playlists) y sus minutos; el móvil los aplica y devuelve
   la biblioteca completa. Las operaciones se pueden repetir sin efecto. Los minutos se guardan por aparato y se suman.
 - Desde el móvil se puede desvincular el ordenador.
@@ -28,6 +28,13 @@ TikTok solo incluye la música si la publicación se pide con `/video/`. Se pide
 - Mismo diseño: barra lateral, inicio, buscar, playlists, reproductor, letra, minutos por año, teclas multimedia.
 - En el ordenador se escucha, se marcan favoritos y se organizan playlists. Guardar, editar y borrar sonidos se hace en el móvil.
 - Instalador NSIS por usuario, sin permisos de administrador.
+
+## Audios repetidos
+- Cada sonido tiene una huella acústica calculada en el móvil (signo de los cambios de energía entre 32 bandas, cada 46 ms).
+  Resiste otra compresión, otro volumen y recortes. Una versión acelerada o ralentizada cuenta como distinta.
+- Son iguales si coincide al menos el 80 % del más corto, con un mínimo de 4 segundos.
+- Antes de guardar uno repetido, Eco pregunta. En las listas, las copias más nuevas llevan «Audio repetido» en naranja;
+  la más antigua no, para poder borrar las marcadas sin quedarse sin el sonido.
 
 ## Enfoques descartados
 - Servidor en internet: coste y más exposición.

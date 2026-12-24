@@ -41,6 +41,7 @@ sealed interface CardState {
     data class Ready(val draft: Draft) : CardState
     data class Saving(val draft: Draft) : CardState
     data class Saved(val draft: Draft) : CardState
+    data class Repeated(val draft: Draft, val original: String, val saveAnyway: () -> Unit) : CardState
     data class Failed(val message: String, val suggestFile: Boolean) : CardState
 }
 
@@ -58,14 +59,16 @@ class ShareModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun save(draft: Draft, title: String, artist: String, playlistId: String?) {
+    fun save(draft: Draft, title: String, artist: String, playlistId: String?, evenIfRepeated: Boolean = false) {
         state = CardState.Saving(draft)
         app.eco.scope.launch {
-            state = try { app.eco.saver.save(draft, title, artist, playlistId); CardState.Saved(draft) } catch (e: SaveException) { failed(e) }
+            state = try { app.eco.saver.save(draft, title, artist, playlistId, evenIfRepeated); CardState.Saved(draft) }
+            catch (e: RepeatedException) { CardState.Repeated(draft, e.original.title) { save(draft, title, artist, playlistId, evenIfRepeated = true) } }
+            catch (e: SaveException) { failed(e) }
         }
     }
 
-    override fun onCleared() { (state as? CardState.Ready)?.draft?.discard() }
+    override fun onCleared() { when (val s = state) { is CardState.Ready -> s.draft.discard(); is CardState.Repeated -> s.draft.discard(); else -> {} } }
 
     private fun failed(e: SaveException) = CardState.Failed(e.message.orEmpty(), e.suggestFile)
 }
@@ -106,6 +109,13 @@ fun ShareCard(state: CardState, playlists: List<Playlist>, onSave: (Draft, Strin
                             "Prueba así: en TikTok pulsa Compartir > Guardar vídeo. Después abre Eco, pulsa + y elige ese vídeo.",
                             Modifier.padding(top = 10.dp), color = Muted, textAlign = TextAlign.Center)
                         Button(onClose, Modifier.padding(top = 20.dp).fillMaxWidth().height(50.dp)) { Text("Entendido") }
+                    }
+                    is CardState.Repeated -> {
+                        CoverImage(state.draft.cover, Modifier.size(130.dp), RoundedCornerShape(12.dp), small = false)
+                        Text("Ya tienes este audio", Modifier.padding(top = 18.dp), style = MaterialTheme.typography.headlineMedium)
+                        Text("Suena igual que «${state.original}».", Modifier.padding(top = 6.dp), color = Muted, textAlign = TextAlign.Center)
+                        Button(onClose, Modifier.padding(top = 20.dp).fillMaxWidth().height(50.dp)) { Text("No guardar") }
+                        TextButton(state.saveAnyway, Modifier.padding(top = 4.dp)) { Text("Guardar igualmente") }
                     }
                     is CardState.Saved -> {
                         CoverImage(state.draft.cover, Modifier.size(130.dp), RoundedCornerShape(12.dp), small = false)
