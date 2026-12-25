@@ -36,7 +36,7 @@ class PlayingTest {
     private fun <T> main(work: () -> T): T { var out: Result<T>? = null; ins.runOnMainSync { out = runCatching(work) }; return out!!.getOrThrow() }
     private fun await(what: String, seconds: Int = 15, done: () -> Boolean) {
         val until = System.currentTimeMillis() + seconds * 1_000
-        while (!main(done)) { assertTrue("$what · ${main { "${player.currentId} ${player.position}/${player.duration} ${player.isPlaying} ${player.failed} · $story" }}", System.currentTimeMillis() < until); Thread.sleep(50) }
+        while (!main(done)) { assertTrue("$what · ${main { "${player.currentId} ${player.position}/${player.duration} ${player.isPlaying} ${player.failed} · really ${app.handoff.playing()} · $story" }}", System.currentTimeMillis() < until); Thread.sleep(50) }
     }
 
     @Before fun fill() {
@@ -97,20 +97,22 @@ class PlayingTest {
 
     @Test fun theMusicGoesToTheComputerAndComesBack() {
         val pc = Computer("0".repeat(32), "PC", "")
-        main { player.play(lib.tracks, "f-1") }
-        await("plays") { player.isPlaying && player.position > 500 }
-        // The computer asks for it, and it only stops here once it is heard there.
-        val given = app.handoff.answer(pc, PlayerAsk(give = true)).play!!
-        assertEquals("f-1", given.sound); assertEquals(listOf("f-0", "f-1", "f-2"), given.queue); assertTrue(given.atMs >= 500)
-        assertTrue(main { player.isPlaying })
-        app.handoff.answer(pc, PlayerAsk(now = Playing("f-1"), took = true))
-        await("stops here") { !player.isPlaying }
-        // And back, with another sound and at another moment.
-        main { app.handoff.bringHere() }
-        assertTrue(app.handoff.answer(pc, PlayerAsk(now = Playing("f-0"))).give)
-        assertEquals(true, app.handoff.answer(pc, PlayerAsk(play = Playing("f-0", 2_000, repeat = "all", queue = listOf("f-2", "f-0", "zz")))).took)
-        await("goes on here") { player.currentId == "f-0" && player.isPlaying && player.position > 2_000 && player.repeat == Player.REPEAT_MODE_ALL }
-        assertEquals(2, main { app.handoff.player!!.mediaItemCount })
+        for (turn in 1..5) {
+            main { player.play(lib.tracks, "f-1") }
+            await("plays") { player.isPlaying && app.handoff.playing()!!.atMs > 500 }
+            // The computer asks for it, and it only stops here once it is heard there.
+            val given = app.handoff.answer(pc, PlayerAsk(give = true)).play!!
+            assertEquals("f-1", given.sound); assertEquals(listOf("f-0", "f-1", "f-2"), given.queue); assertTrue(given.atMs >= 500)
+            assertTrue(main { player.isPlaying })
+            app.handoff.answer(pc, PlayerAsk(now = Playing("f-1"), took = true))
+            await("stops here, turn $turn") { !player.isPlaying }
+            // And back, with another sound and at another moment.
+            main { app.handoff.bringHere() }
+            assertTrue(app.handoff.answer(pc, PlayerAsk(now = Playing("f-0"))).give)
+            assertEquals(true, app.handoff.answer(pc, PlayerAsk(play = Playing("f-0", 2_000, repeat = "all", queue = listOf("f-2", "f-0", "zz")))).took)
+            await("goes on here, turn $turn") { player.currentId == "f-0" && player.isPlaying && player.position > 2_000 && player.repeat == Player.REPEAT_MODE_ALL }
+            assertEquals(2, main { app.handoff.player!!.mediaItemCount })
+        }
         assertEquals(false, app.handoff.answer(pc, PlayerAsk(play = Playing("zz"))).took)
     }
 }
