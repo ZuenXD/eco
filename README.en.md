@@ -13,7 +13,7 @@
 - **Two taps to save:** in TikTok, *Share → Eco → Save*. You keep the version you heard: sped up, cut or nameless.
 - **Plays offline:** playlists, favorites, loop, shuffle, lyrics and the sound's waveform.
 - **Spots repeats** by how they sound, not by name. **Yearly recap** of your most played sounds.
-- **Windows too:** syncs with the phone over your home Wi-Fi, no servers.
+- **Windows too:** use it on its own or sync it with the phone over your home Wi-Fi, no servers.
 - In English, Spanish, Portuguese, French, Italian and German.
 
 **Privacy:** no accounts, ads or trackers. Eco only connects to TikTok to save a sound, to lrclib.net if you look for lyrics and to

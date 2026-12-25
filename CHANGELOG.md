@@ -1,5 +1,10 @@
 # Cambios
 
+## 1.4
+- Eco para Windows guarda sonidos por sí solo: con un enlace de TikTok o con archivos del ordenador, sin necesitar el móvil.
+- Lo que guardas en el ordenador pasa también al móvil al sincronizar (los dos tienen que tener la 1.4).
+- Windows avisa de los audios repetidos y dibuja la onda de lo que guardas en él.
+
 ## 1.3
 - Resumen del año con tus sonidos más escuchados, en el móvil y en Windows.
 - La onda de cada sonido en el reproductor, con una barra que se puede arrastrar.

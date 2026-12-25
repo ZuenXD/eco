@@ -49,6 +49,29 @@ class SyncServerTest {
         return status to answer
     }
 
+    @Test fun takesASoundSavedOnTheComputer() {
+        fun missing(r: Pair<Int, String>) = json.decodeFromString(AddAnswer.serializer(), r.second.also { assertEquals(200, r.first) }).missing
+        fun track(id: String, audio: String = "$id.audio", cover: String? = "$id.jpg") = json.encodeToString(Track.serializer(), Track(id, " Nuevo\n ", "PC", audio, cover, 5000, Long.MAX_VALUE, true))
+        assertEquals(401, call("/add", track("tt-1")).first)
+        val token = pair(phone.code).second!!.token
+        // Nothing arrives that was not announced, nor under a name that is not the sound's own.
+        assertEquals(404, call("/add/tt-1.audio", "x", token).first)
+        for (bad in listOf(track("a"), track("tt-1", "a.audio"), track("tt-1", "../x.audio"), track("tt-../1"), track("tt-1", cover = "library.json"))) assertEquals(400, call("/add", bad, token).first)
+        assertEquals(listOf("tt-1.audio", "tt-1.jpg"), missing(call("/add", track("tt-1"), token)))
+        for (bad in listOf("a.audio", "../x", "tt-2.audio")) assertEquals(404, call("/add/$bad", "x", token).first)
+        assertEquals(200, call("/add/tt-1.audio", "música", token).first)
+        assertEquals(404, call("/add/tt-1.audio", "otra", token).first)
+        assertEquals(listOf("tt-1.jpg"), missing(call("/add", track("tt-1"), token)))
+        assertNull(phone.lib.track("tt-1"))
+        assertEquals(200, call("/add/tt-1.jpg", "foto", token).first)
+        repeat(2) { assertEquals(emptyList<String>(), missing(call("/add", track("tt-1"), token))) }
+        val saved = phone.lib.tracks.single { it.id == "tt-1" }
+        assertEquals("Nuevo", saved.title); assertTrue(saved.favorite && saved.addedAt <= System.currentTimeMillis())
+        assertEquals("música", File(dir, "tt-1.audio").readText()); assertEquals("sonido", File(dir, "a.audio").readText())
+        assertTrue(dir.list()!!.none { it.endsWith(".in") })
+        assertEquals("música", call("/file/tt-1.audio", token = token).second)
+    }
+
     @Test fun pairsSyncsAndSendsFiles() {
         phone.heard = Listening(mapOf(2026 to 1000L))
         val token = pair(phone.code).second!!.token

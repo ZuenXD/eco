@@ -109,6 +109,11 @@ pub struct SyncAnswer {
 }
 
 #[derive(Deserialize)]
+pub struct AddAnswer {
+    pub missing: Vec<String>,
+}
+
+#[derive(Deserialize)]
 pub struct PairAnswer {
     pub proof: String,
     pub token: String,

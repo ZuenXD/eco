@@ -16,7 +16,7 @@
 - **Suena sin conexión:** playlists, favoritos, bucle, aleatorio, letra y la onda del sonido.
 - **Avisa de los repetidos:** compara cómo suenan, no cómo se llaman.
 - **Resumen del año:** minutos y sonidos más escuchados.
-- **También en Windows:** se pone al día con el móvil por el wifi de casa, sin servidores.
+- **También en Windows:** úsalo solo en el ordenador o ponlo al día con el móvil por el wifi de casa, sin servidores.
 - **En tu idioma:** español, inglés, portugués, francés, italiano y alemán.
 
 ## Privacidad

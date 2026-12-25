@@ -8,10 +8,10 @@ OutFile "${OUT}"
 RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\Eco"
 SetCompressor /SOLID lzma
-VIProductVersion "1.3.0.0"
+VIProductVersion "1.4.0.0"
 VIAddVersionKey "ProductName" "Eco"
 VIAddVersionKey "FileDescription" "Instalador de Eco"
-VIAddVersionKey "FileVersion" "1.3.0"
+VIAddVersionKey "FileVersion" "1.4.0"
 VIAddVersionKey "LegalCopyright" ""
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Eco"
 !define WEBVIEW "Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
@@ -71,7 +71,7 @@ Section
   CreateShortcut "$SMPROGRAMS\Eco.lnk" "$INSTDIR\Eco.exe"
   CreateShortcut "$DESKTOP\Eco.lnk" "$INSTDIR\Eco.exe"
   WriteRegStr HKCU "${KEY}" "DisplayName" "Eco"
-  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.3.0"
+  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.4.0"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\Eco.exe"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Desinstalar.exe"'
   WriteRegDWORD HKCU "${KEY}" "NoModify" 1

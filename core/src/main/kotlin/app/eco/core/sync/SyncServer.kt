@@ -2,6 +2,7 @@ package app.eco.core.sync
 
 import app.eco.core.Library
 import app.eco.core.Listening
+import app.eco.core.Track
 import app.eco.core.t
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
@@ -38,11 +39,12 @@ sealed interface SyncEvent {
     data class Synced(val computer: String) : SyncEvent
     /** The computer says it has every file. */
     data class Done(val computer: String) : SyncEvent
+    data class Receiving(val computer: String, val file: String) : SyncEvent
     data class Sending(val computer: String, val file: String) : SyncEvent
 }
 
 /**
- * The phone's side of the sync: a very small HTTPS server that understands three requests and nothing else.
+ * The phone's side of the sync: a very small HTTPS server that understands five requests and nothing else.
  * [socket] must be a TLS socket whose certificate has this SHA-256 [fingerprint].
  */
 class SyncServer(
@@ -58,6 +60,9 @@ class SyncServer(
     private var code = ""
     private var key: ByteArray? = null
     private var failures = 0
+    /** Names of the files announced by a computer, and of those that have already arrived. */
+    private val expected = mutableSetOf<String>()
+    private val incoming = mutableSetOf<String>()
 
     fun start() {
         renewCode()
@@ -73,6 +78,7 @@ class SyncServer(
     override fun close() {
         runCatching { socket.close() }
         synchronized(open) { open.toList() }.forEach(::drop)
+        synchronized(incoming) { incoming.forEach { data.file("$it.in").delete() }; incoming.clear() }
         workers.shutdown()
     }
 
@@ -102,7 +108,7 @@ class SyncServer(
         }
     }
 
-    private class Request(val method: String, val path: String, val token: String?, val body: String)
+    private class Request(val method: String, val path: String, val token: String?, val body: String, /** Set when the body is a file still to be read. */ val file: InputStream? = null, val length: Long = 0)
 
     private fun readRequest(input: InputStream): Request? {
         var left = 8 * 1024
@@ -118,17 +124,21 @@ class SyncServer(
         }
         val first = (line() ?: return null).split(' ')
         if (first.size != 3) throw IOException()
-        var length = 0; var token: String? = null
+        var size = 0L; var token: String? = null
         while (true) {
             val h = line() ?: throw IOException()
             if (h.isEmpty()) break
             val value = h.substringAfter(':').trim()
             when (h.substringBefore(':').lowercase()) {
-                "content-length" -> length = value.toIntOrNull()?.takeIf { it in 0..MAX_BODY } ?: throw IOException()
+                "content-length" -> size = value.toLongOrNull()?.takeIf { it in 0..MAX_FILE } ?: throw IOException()
                 "transfer-encoding" -> throw IOException()
                 "authorization" -> token = value.removePrefix("Bearer ")
             }
         }
+        // A file goes straight to storage; it is only read once the computer has been recognised.
+        if (first[0] == "POST" && first[1].startsWith("/add/")) return Request(first[0], first[1], token, "", input, size)
+        if (size > MAX_BODY) throw IOException()
+        val length = size.toInt()
         val body = ByteArray(length)
         var at = 0
         while (at < length) { val n = input.read(body, at, length - at); if (n < 0) throw IOException(); at += n }
@@ -142,6 +152,8 @@ class SyncServer(
         return when {
             r.method == "POST" && r.path == "/sync" -> sync(computer, r, out)
             r.method == "GET" && r.path.startsWith("/file/") -> sendFile(computer, r.path.removePrefix("/file/"), out)
+            r.method == "POST" && r.path == "/add" -> add(computer, r, out)
+            r.file != null -> receive(computer, r.path.removePrefix("/add/"), r.file, r.length, out)
             r.method == "POST" && r.path == "/done" -> { onEvent(SyncEvent.Done(computer.name)); reply(out, SyncRequest.serializer(), SyncRequest()) }
             else -> reply(out, 404)
         }
@@ -188,6 +200,47 @@ class SyncServer(
         return reply(out, SyncAnswer.serializer(), SyncAnswer(data.phoneName, library, elsewhere.allTotals(), files, originals.keys, originals, elsewhere.allSoundTotals(), waves(library)))
     }
 
+    /** Announces a sound saved on the computer. It joins the library once its files have arrived. */
+    private fun add(computer: Computer, r: Request, out: OutputStream): Boolean = synchronized(incoming) {
+        val track = json.decodeFromString(Track.serializer(), r.body).fromComputer(System.currentTimeMillis()) ?: return reply(out, 400)
+        val names = listOfNotNull(track.audioFile, track.coverFile)
+        if (data.library().track(track.id) != null) return reply(out, AddAnswer.serializer(), AddAnswer(emptyList()))
+        val missing = names.filter { it !in incoming }
+        if (missing.isEmpty()) {
+            for (n in names) {
+                val target = data.file(n)
+                target.delete()
+                if (!data.file("$n.in").renameTo(target)) throw IOException()
+                incoming -= n
+            }
+            data.update { it.add(track) }
+        } else expected += names
+        return reply(out, AddAnswer.serializer(), AddAnswer(missing))
+    }
+
+    private fun receive(computer: Computer, name: String, input: InputStream, length: Long, out: OutputStream): Boolean {
+        // Only the files of a sound just announced, never one of the library.
+        synchronized(incoming) { if (!expected.remove(name) || name in names(data.library())) return reply(out, 404) }
+        onEvent(SyncEvent.Receiving(computer.name, name))
+        val part = data.file("$name.in")
+        try {
+            part.outputStream().use { file ->
+                val buffer = ByteArray(64 * 1024)
+                var left = length
+                while (left > 0) {
+                    val n = input.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
+                    if (n < 0) throw IOException()
+                    file.write(buffer, 0, n); left -= n
+                }
+            }
+        } catch (e: IOException) {
+            part.delete()
+            throw e
+        }
+        synchronized(incoming) { incoming += name }
+        return reply(out, AddAnswer.serializer(), AddAnswer(emptyList()))
+    }
+
     private fun sendFile(computer: Computer, name: String, out: OutputStream): Boolean {
         // Only names that belong to the library, so no other file of the phone can be asked for.
         if (name !in names(data.library())) return reply(out, 404)
@@ -220,5 +273,5 @@ class SyncServer(
     private fun head(out: OutputStream, status: Int, type: String, length: Long) =
         out.write("HTTP/1.1 $status Eco\r\nContent-Type: $type\r\nContent-Length: $length\r\n${if (status == 200) "" else "Connection: close\r\n"}\r\n".toByteArray())
 
-    private companion object { const val MAX_BODY = 5_000_000; const val MAX_FAILURES = 5 }
+    private companion object { const val MAX_BODY = 5_000_000L; const val MAX_FILE = 500_000_000L; const val MAX_FAILURES = 5 }
 }

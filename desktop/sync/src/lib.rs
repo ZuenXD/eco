@@ -1,13 +1,18 @@
-//! Keeps a copy of the phone's library on this computer.
+//! The library on this computer: copied from the phone, and with sounds saved here.
 
+pub mod add;
 pub mod client;
 pub mod model;
+pub mod mp4;
+pub mod print;
 pub mod store;
+pub mod tiktok;
+pub mod web;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use client::{pairing_key, proof, Client, Fingerprint};
-use model::{PairAnswer, SyncAnswer, SyncRequest};
-use std::collections::BTreeMap;
+use model::{AddAnswer, PairAnswer, SyncAnswer, SyncRequest, Track};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
@@ -30,6 +35,8 @@ pub enum Error {
     /// The connection was cut half way. What was already copied is kept.
     Cut,
     Disk,
+    /// The phone's Eco cannot receive sounds yet.
+    OldPhone,
 }
 
 /// "k7qm2-xpdof" as typed, to the letters the phone means.
@@ -90,13 +97,19 @@ pub fn sync(store: &Mutex<Store>, search_wifi: bool, progress: &dyn Fn(usize, us
     let phone: Fingerprint = B64.decode(&link.fingerprint).ok().and_then(|f| f.try_into().ok()).ok_or(Error::NotLinked)?;
     let (address, mut client) = reach(&link, phone, search_wifi).ok_or(Error::NotFound)?;
 
+    // Sounds first, so that the changes about them make sense on the phone.
+    let own: Vec<Track> = { let s = store.lock().unwrap(); s.library.tracks.iter().filter(|t| s.state.local.contains(&t.id)).rev().cloned().collect() };
+    for track in &own {
+        match hand_over(&mut client, &link.token, track, store) {
+            Err(Error::Unlinked) => return Err(unlink(store)),
+            other => other?,
+        }
+    }
+
     let ask = serde_json::to_vec(&SyncRequest { ops: &sent, listening: &listening, sounds: &sounds }).map_err(|_| Error::Disk)?;
     let (status, body) = client.post("/sync", Some(&link.token), &ask).map_err(|_| Error::Cut)?;
     if status == 401 {
-        let mut s = store.lock().unwrap();
-        s.state.link = None;
-        let _ = s.save();
-        return Err(Error::Unlinked);
+        return Err(unlink(store));
     }
     let answer: SyncAnswer = if status == 200 { serde_json::from_slice(&body).map_err(|_| Error::Cut)? } else { return Err(Error::Cut) };
     // These become file names here, so only plain ones are accepted.
@@ -106,14 +119,25 @@ pub fn sync(store: &Mutex<Store>, search_wifi: bool, progress: &dyn Fn(usize, us
         let mut s = store.lock().unwrap();
         // What was changed here while the phone answered is still waiting to be sent.
         s.state.pending.drain(..sent.len());
-        s.library = answer.library;
+        let (old, new) = (std::mem::take(&mut s.library), answer.library);
+        s.state.local.retain(|id| !new.tracks.iter().any(|t| t.id == *id));
+        s.library = new;
+        // Whatever was saved here meanwhile goes with the next sync.
+        let late: Vec<Track> = old.tracks.into_iter().filter(|t| s.state.local.contains(&t.id)).collect();
+        s.library.tracks.splice(0..0, late);
         for op in s.state.pending.clone() {
             s.library.apply(&op);
         }
         s.state.elsewhere = answer.listening;
-        s.state.originals = answer.originals;
+        // What was worked out here stands until the phone has listened to those sounds.
+        let here: BTreeSet<String> = s.library.tracks.iter().map(|t| t.id.clone()).filter(|id| !answer.waves.contains_key(id)).collect();
+        let mut originals = answer.originals;
+        originals.extend(s.state.originals.clone().into_iter().filter(|(copy, _)| here.contains(copy)));
+        let mut waves = answer.waves;
+        waves.extend(s.state.waves.clone().into_iter().filter(|(id, _)| here.contains(id)));
+        s.state.originals = originals;
         s.state.sounds_elsewhere = answer.sounds;
-        s.state.waves = answer.waves;
+        s.state.waves = waves;
         s.state.link = Some(Link { phone: answer.phone, address: address.to_string(), ..link.clone() });
         s.save().map_err(|_| Error::Disk)?;
         s.music()
@@ -133,8 +157,9 @@ pub fn sync(store: &Mutex<Store>, search_wifi: bool, progress: &dyn Fn(usize, us
         fs::rename(&part, music.join(name)).map_err(|_| Error::Disk)?;
         progress(i + 1, missing.len());
     }
+    let own: BTreeSet<String> = { let s = store.lock().unwrap(); s.library.tracks.iter().filter(|t| s.state.local.contains(&t.id)).flat_map(|t| std::iter::once(t.audio_file.clone()).chain(t.cover_file.clone())).collect() };
     for old in fs::read_dir(&music).map_err(|_| Error::Disk)?.flatten() {
-        if old.file_name().to_str().is_some_and(|n| plain_name(n) && !files.contains_key(n)) {
+        if old.file_name().to_str().is_some_and(|n| plain_name(n) && !files.contains_key(n) && !own.contains(n)) {
             let _ = fs::remove_file(old.path());
         }
     }
@@ -142,6 +167,42 @@ pub fn sync(store: &Mutex<Store>, search_wifi: bool, progress: &dyn Fn(usize, us
     let mut s = store.lock().unwrap();
     s.state.last_sync = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     s.save().map_err(|_| Error::Disk)
+}
+
+fn unlink(store: &Mutex<Store>) -> Error {
+    let mut s = store.lock().unwrap();
+    s.state.link = None;
+    let _ = s.save();
+    Error::Unlinked
+}
+
+/// Gives the phone a sound saved here: it answers which files it lacks, and once it has them the sound is in its library.
+fn hand_over(client: &mut Client, token: &str, track: &Track, store: &Mutex<Store>) -> Result<(), Error> {
+    let music = store.lock().unwrap().music();
+    let ask = serde_json::to_vec(track).map_err(|_| Error::Disk)?;
+    for _ in 0..2 {
+        let (status, body) = client.post("/add", Some(token), &ask).map_err(|_| Error::Cut)?;
+        let missing: Vec<String> = match status {
+            200 => serde_json::from_slice::<AddAnswer>(&body).map_err(|_| Error::Cut)?.missing,
+            401 => return Err(Error::Unlinked),
+            404 => return Err(Error::OldPhone),
+            _ => return Err(Error::Cut),
+        };
+        if missing.is_empty() {
+            return Ok(());
+        }
+        for name in missing {
+            // Only this sound's own files, whatever is asked for.
+            if name != track.audio_file && track.cover_file.as_ref() != Some(&name) {
+                return Err(Error::Cut);
+            }
+            let data = fs::read(music.join(&name)).map_err(|_| Error::Disk)?;
+            if client.post(&format!("/add/{name}"), Some(token), &data).map_err(|_| Error::Cut)?.0 != 200 {
+                return Err(Error::Cut);
+            }
+        }
+    }
+    Err(Error::Cut)
 }
 
 fn reach(link: &Link, phone: Fingerprint, search_wifi: bool) -> Option<(SocketAddr, Client)> {
@@ -194,7 +255,7 @@ fn search(own: &[Ipv4Addr]) -> Vec<SocketAddr> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Library, Operation, Track};
+    use crate::model::{Library, Operation};
 
     #[test]
     fn codes_forgive_how_they_are_typed() {
@@ -268,6 +329,23 @@ mod tests {
         assert!(again.state.pending.is_empty() && again.state.last_sync > 0);
         assert_eq!(again.library.tracks.iter().find(|t| t.id == first.id).unwrap().favorite, wanted);
         assert_eq!(again.library.playlists.iter().find(|p| p.id == "pc-1").unwrap().track_ids, [first.id.clone()]);
+
+        // A sound saved here ends up on the phone, whole, with its playlist.
+        let sound: Vec<u8> = (0..700_000u32).map(|i| (i * 31 % 251) as u8).collect();
+        let (draft, card) = add::from_file(&store, sound.clone(), "Desde el PC.mp3").unwrap();
+        let now = Mutex::new(Some(draft));
+        add::heard(&store, &now, &card.id, &[0.5; 50_000]).unwrap();
+        add::save(&store, &now, &card.id, add::Details { title: "Desde el PC".into(), artist: "Yo".into(), duration_ms: 5_000, cover: Some(vec![0xff, 0xd8, 0xff, 9]), playlist: Some("pc-1".into()) }).unwrap();
+        assert!(store.lock().unwrap().can_change(&card.id));
+        sync(&store, false, &|_, _| {}).unwrap();
+        assert_eq!(fs::read(phone.join(format!("{}.audio", card.id))).unwrap(), sound);
+        {
+            let s = store.lock().unwrap();
+            assert!(s.state.local.is_empty() && !s.can_change(&card.id) && s.state.waves.contains_key(&card.id));
+            assert_eq!(s.library.tracks[0].title, "Desde el PC");
+            assert!(s.library.playlists.iter().find(|p| p.id == "pc-1").unwrap().track_ids.contains(&card.id));
+            assert!(dir.join("music").join(format!("{}.jpg", card.id)).is_file());
+        }
 
         // A device with another certificate is not the phone, even at its address.
         store.lock().unwrap().state.link.as_mut().unwrap().fingerprint = B64.encode([1; 32]);

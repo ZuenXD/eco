@@ -34,7 +34,9 @@ jobs:
           if ($p.ExitCode) { exit $p.ExitCode }
           Get-ChildItem "$env:LOCALAPPDATA\Programs\Eco"
       - name: Abrir y reproducir
-        timeout-minutes: 6
+        timeout-minutes: 10
+        env:
+          ECO_TIKTOK: https://www.tiktok.com/@scout2015/video/6718335390845095173 https://www.tiktok.com/@tiktok/video/7106594312292453675
         run: |
           # The runner is an administrator, and there WebView2 only takes these options from the registry.
           $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'

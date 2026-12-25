@@ -1,8 +1,9 @@
 //! What this computer remembers, in its own folder.
 
 use crate::model::{Library, Operation, Sounds, Years};
+use crate::tiktok::cut;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -31,6 +32,8 @@ pub struct State {
     pub originals: BTreeMap<String, String>,
     pub waves: BTreeMap<String, String>,
     pub last_sync: u64,
+    /// Sounds saved here that the phone does not have yet.
+    pub local: BTreeSet<String>,
 }
 
 pub struct Store {
@@ -42,6 +45,7 @@ pub struct Store {
 impl Store {
     pub fn open(dir: &Path) -> io::Result<Store> {
         fs::create_dir_all(dir.join("music"))?;
+        fs::create_dir_all(dir.join("prints"))?;
         let mut state: State = load(&dir.join("state.json"));
         if state.device_id.is_empty() {
             state.device_id = crate::client::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
@@ -51,6 +55,61 @@ impl Store {
 
     pub fn music(&self) -> PathBuf {
         self.dir.join("music")
+    }
+
+    /// Fingerprints of the sounds, to notice repeated ones.
+    pub fn prints(&self) -> BTreeMap<String, Vec<u32>> {
+        self.library.tracks.iter().filter_map(|t| {
+            let bytes = crate::plain_name(&format!("{}.audio", t.id)).then(|| fs::read(self.dir.join("prints").join(&t.id)).ok()).flatten()?;
+            Some((t.id.clone(), bytes.chunks_exact(4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]])).collect()))
+        }).collect()
+    }
+
+    pub fn has_print(&self, id: &str) -> bool {
+        !crate::plain_name(&format!("{id}.audio")) || self.dir.join("prints").join(id).is_file()
+    }
+
+    pub fn keep_print(&self, id: &str, print: &[u32]) -> io::Result<()> {
+        if !crate::plain_name(&format!("{id}.audio")) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        fs::write(self.dir.join("prints").join(id), print.iter().flat_map(|p| p.to_be_bytes()).collect::<Vec<u8>>())
+    }
+
+    /// What came from a linked phone is only deleted or renamed there; the rest, here.
+    pub fn can_change(&self, id: &str) -> bool {
+        self.state.link.is_none() || self.state.local.contains(id)
+    }
+
+    pub fn remove(&mut self, id: &str) -> io::Result<()> {
+        if !self.can_change(id) {
+            return Ok(());
+        }
+        let Some(at) = self.library.tracks.iter().position(|t| t.id == id) else { return Ok(()) };
+        let track = self.library.tracks.remove(at);
+        self.library.playlists.iter_mut().for_each(|p| p.track_ids.retain(|t| t != id));
+        self.state.local.remove(id);
+        self.state.waves.remove(id);
+        self.state.originals.retain(|copy, of| copy != id && of != id);
+        self.save()?;
+        for file in std::iter::once(&track.audio_file).chain(&track.cover_file).filter(|f| crate::plain_name(f)) {
+            let _ = fs::remove_file(self.music().join(file));
+        }
+        if crate::plain_name(&format!("{id}.audio")) {
+            let _ = fs::remove_file(self.dir.join("prints").join(id));
+        }
+        Ok(())
+    }
+
+    pub fn rename(&mut self, id: &str, title: &str, artist: &str) -> io::Result<()> {
+        if self.can_change(id) {
+            let (title, artist) = (cut(title), cut(artist));
+            for t in self.library.tracks.iter_mut().filter(|t| t.id == id) {
+                if !title.is_empty() { t.title = title.clone() }
+                if !artist.is_empty() { t.artist = artist.clone() }
+            }
+        }
+        self.save()
     }
 
     pub fn save(&self) -> io::Result<()> {

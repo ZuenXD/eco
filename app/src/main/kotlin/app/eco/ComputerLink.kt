@@ -106,6 +106,7 @@ class ComputerLink(private val repo: Repository, private val repeated: () -> Map
             is SyncEvent.NewCode -> on.copy(code = e.code)
             is SyncEvent.Paired -> on.copy(note = t("{0} vinculado", e.computer))
             is SyncEvent.Sending -> on.copy(note = t("Enviando sonidos a {0}…", e.computer))
+            is SyncEvent.Receiving -> on.copy(note = t("Recibiendo sonidos de {0}…", e.computer))
             is SyncEvent.Synced -> on.copy(note = t("Sincronizado con {0}", e.computer))
             is SyncEvent.Done -> on.copy(note = t("{0} está al día", e.computer))
         }
