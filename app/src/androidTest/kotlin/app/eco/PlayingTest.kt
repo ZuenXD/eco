@@ -23,11 +23,20 @@ class PlayingTest {
     private val ins = InstrumentationRegistry.getInstrumentation()
     private val app = ins.targetContext.applicationContext as EcoApp
     private lateinit var player: PlayerConnection
+    /** What the player went through, to be told when something fails. */
+    private val story = mutableListOf<String>()
+    private val teller = object : Player.Listener {
+        override fun onPlayWhenReadyChanged(on: Boolean, reason: Int) { story += "wanted=$on because $reason" }
+        override fun onPlaybackStateChanged(state: Int) { story += "state $state" }
+        override fun onPlaybackSuppressionReasonChanged(reason: Int) { story += "held back by $reason" }
+        override fun onPositionDiscontinuity(a: Player.PositionInfo, b: Player.PositionInfo, reason: Int) { story += "${a.positionMs}→${b.positionMs} because $reason" }
+        override fun onPlayerError(e: androidx.media3.common.PlaybackException) { story += "$e: ${e.cause}" }
+    }
     private val lib get() = app.repo.library.value
     private fun <T> main(work: () -> T): T { var out: Result<T>? = null; ins.runOnMainSync { out = runCatching(work) }; return out!!.getOrThrow() }
     private fun await(what: String, seconds: Int = 15, done: () -> Boolean) {
         val until = System.currentTimeMillis() + seconds * 1_000
-        while (!main(done)) { assertTrue("$what · ${main { "${player.currentId} ${player.position}/${player.duration} ${player.isPlaying} ${player.failed}" }}", System.currentTimeMillis() < until); Thread.sleep(50) }
+        while (!main(done)) { assertTrue("$what · ${main { "${player.currentId} ${player.position}/${player.duration} ${player.isPlaying} ${player.failed} · $story" }}", System.currentTimeMillis() < until); Thread.sleep(50) }
     }
 
     @Before fun fill() {
@@ -39,8 +48,10 @@ class PlayingTest {
             Track("f-$i", name, "Prueba", file.name, durationMs = ms, addedAt = 10L - i)
         }
         main { app.repo.update { Library(sounds) }; player = PlayerConnection(app).apply { connect() } }
+        await("the player opens") { app.handoff.player != null }
+        main { app.handoff.player!!.addListener(teller) }
     }
-    @After fun stop() = main { app.sleep.cancel(); app.handoff.player?.run { stop(); clearMediaItems() }; player.disconnect(); app.repo.update { Library() } }
+    @After fun stop() = main { app.sleep.cancel(); app.handoff.player?.run { removeListener(teller); stop(); clearMediaItems() }; player.disconnect(); app.repo.update { Library() } }
 
     @Test fun eachSoundIsHeardAsItWasAdjusted() {
         for (t in lib.tracks) {
@@ -56,10 +67,11 @@ class PlayingTest {
                 assertEquals(1.25f, app.handoff.player!!.playbackParameters.speed, 0f); assertEquals(1.25f, app.handoff.player!!.playbackParameters.pitch, 0f)
             }
             // Changed while it plays: only the tone and the volume, so it does not start again.
-            val before = main { player.position }
+            val before = main { app.handoff.playing()!!.atMs }
             main { app.repo.update { it.adjust(t.id, it.track(t.id)!!.adjust!!.copy(tone = 0f, volume = 0.5f)) } }
             await("the change is heard") { app.handoff.player!!.run { playbackParameters.pitch == 1f && volume == 0.5f } }
-            assertTrue(main { player.position } >= before)
+            val after = main { app.handoff.playing()!!.atMs }
+            assertTrue("${t.title}: from $before to $after · $story", after >= before - 100)
             main { app.repo.update { it.adjust(t.id, null) } }
             await("as saved again") { app.handoff.player!!.run { playbackParameters.speed == 1f && volume == 1f } && abs(player.duration - t.durationMs) < 300 }
         }

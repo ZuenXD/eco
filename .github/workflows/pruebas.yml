@@ -69,12 +69,17 @@ jobs:
           adb install -t copias/actual.apk && adb install -t copias/prueba.apk
           adb shell am instrument -w -e class app.eco.PlayingTest app.eco.sonidos.test/androidx.test.runner.AndroidJUnitRunner | tee suena.txt
           grep -q '^OK (' suena.txt
+      - name: Qué ha pasado al sonar
+        if: failure()
+        run: adb logcat -d | grep -iE "MediaFocusControl|ExoPlayer|MediaSession|foreground ?service|AndroidRuntime" | tail -150
       - name: Cómo se actualiza
         if: success() || steps.suena.conclusion == 'failure'
         run: python3 tools/probar-actualizacion.py copias/actual.apk copias/nueva.apk copias/otro.apk
       - name: Diagnóstico
         if: failure()
-        run: adb logcat -d -t 400; tail -20 emulador.log
+        run: |
+          adb logcat -d | grep -iE "MediaFocusControl|ExoPlayer|MediaSession|foreground ?service|AudioTrack|AndroidRuntime| E .*eco" | tail -200
+          tail -20 emulador.log
   sonido-windows:
     runs-on: ubuntu-latest
     steps:
