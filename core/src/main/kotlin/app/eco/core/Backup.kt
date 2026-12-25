@@ -51,7 +51,7 @@ fun readBackup(input: InputStream, into: File, maxFile: Long = 500_000_000): Bac
             }
             val here = into.list().orEmpty().toSet()
             val tracks = backup.library.tracks.filter { plainId.matches(it.id) && it.audioFile in here }
-                .map { if (it.coverFile in here) it else it.copy(coverFile = null) }.distinctBy { it.id }
+                .map { it.copy(coverFile = it.coverFile?.takeIf(here::contains), adjust = it.adjust?.clean(it.durationMs)) }.distinctBy { it.id }
             return backup.copy(library = Library(tracks, backup.library.playlists.filter { plainId.matches(it.id) }))
         }
     } catch (e: BadBackupException) {

@@ -20,6 +20,10 @@ object Hosts {
 
     fun isUpdates(url: String): Boolean = hostOf(url) == "api.github.com"
 
+    /** Where GitHub keeps the files of a published version. */
+    fun isUpdateFiles(url: String): Boolean =
+        hostOf(url).let { it == "github.com" || it == "release-assets.githubusercontent.com" || it == "objects.githubusercontent.com" }
+
     fun isLyrics(url: String): Boolean = hostOf(url) == "lrclib.net"
 
     /** Host of a plain https address, or null when anything about the address is unusual. */

@@ -14,6 +14,7 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -33,7 +34,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.eco.ComputerLink
 import app.eco.Transfer
-import app.eco.UpdateChecker
+import app.eco.Updater
 import kotlinx.coroutines.delay
 import app.eco.core.t
 
@@ -54,13 +55,24 @@ fun SettingsScreen(ui: EcoUi, back: () -> Unit) {
                 }
             } else {
                 KeepListening(ui.link)
-                Connection(ui.link.state, linked = computers.isNotEmpty())
+                var another by remember { mutableStateOf(false) }
+                val on = ui.link.state as? ComputerLink.State.On
+                // A paired computer needs no code, so none is shown to confuse.
+                if (computers.isNotEmpty() && !another && on != null) {
+                    Text(on.note, fontWeight = FontWeight.SemiBold)
+                    Text(t("Abre Eco en tu ordenador y se pondrá al día. Es un dispositivo de confianza: no hace falta código."), Modifier.padding(top = 8.dp), color = Muted)
+                    TextButton({ another = true }) { Text(t("Añadir otro ordenador")) }
+                } else Connection(ui.link.state)
                 TextButton({ connecting = false }, Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp)) { Text(t("Dejar de conectar")) }
             }
         }
         computers.forEach { c ->
             Row(Modifier.fillMaxWidth().padding(start = 32.dp, end = 16.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(c.name, Modifier.weight(1f), maxLines = 1)
+                Icon(Icons.Rounded.VerifiedUser, null, Modifier.size(20.dp), tint = Accent)
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text(c.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(t("De confianza: se conecta sin código"), color = Muted, style = MaterialTheme.typography.bodySmall)
+                }
                 TextButton({ ui.overlay = Overlay.ForgetComputer(c.id) }) { Text(t("Desvincular")) }
             }
         }
@@ -97,20 +109,26 @@ fun SettingsScreen(ui: EcoUi, back: () -> Unit) {
 
 @Composable
 private fun Updates(ui: EcoUi) {
-    val state = ui.updates.state
+    val updates = ui.updates
+    val state = updates.state
     val text = when (state) {
-        UpdateChecker.State.Idle -> t("Tienes la versión {0}", ui.updates.version)
-        UpdateChecker.State.Checking -> t("Buscando…")
-        UpdateChecker.State.Latest -> t("Ya tienes la última versión, la {0}", ui.updates.version)
-        UpdateChecker.State.Failed -> t("No se ha podido comprobar. Inténtalo más tarde.")
-        is UpdateChecker.State.Found -> t("Hay una versión nueva: {0}", state.release.version)
+        Updater.State.Idle -> t("Tienes la versión {0}", updates.version)
+        Updater.State.Checking -> t("Buscando…")
+        Updater.State.Latest -> t("Ya tienes la última versión, la {0}", updates.version)
+        is Updater.State.Failed -> state.text
+        is Updater.State.Found -> t("Hay una versión nueva: {0}", state.release.version)
+        is Updater.State.Downloading -> t("Descargando la versión {0}…", state.version)
+        is Updater.State.Ready -> if (updates.waitsForTap) t("La versión {0} está lista.", state.version) else t("La versión {0} está lista. Se instalará cuando no uses Eco.", state.version)
+        is Updater.State.Installing -> t("Instalando la versión {0}…", state.version)
     }
-    Line(Icons.Rounded.SystemUpdate, t("Buscar actualizaciones"), text) { ui.updates.check() }
-    if (state is UpdateChecker.State.Found) Column(Modifier.padding(start = 40.dp, bottom = 8.dp)) {
-        if (state.release.notes.isNotEmpty()) Text(state.release.notes, color = Muted, style = MaterialTheme.typography.bodyMedium, maxLines = 12, overflow = TextOverflow.Ellipsis)
-        Button({ ui.openPage(state.release.page) }, Modifier.padding(top = 8.dp)) { Text(t("Ver y descargar")) }
+    Line(Icons.Rounded.SystemUpdate, t("Buscar actualizaciones"), text) { updates.look(byHand = true) }
+    if (state is Updater.State.Found || state is Updater.State.Ready) Column(Modifier.padding(start = 40.dp, bottom = 8.dp)) {
+        if (state is Updater.State.Found && state.release.notes.isNotEmpty()) Text(state.release.notes, color = Muted, style = MaterialTheme.typography.bodyMedium, maxLines = 12, overflow = TextOverflow.Ellipsis)
+        if (state is Updater.State.Found) Button({ updates.download(state.release) }, Modifier.padding(top = 8.dp)) { Text(t("Descargar")) }
+        else Button(ui.installUpdate, Modifier.padding(top = 8.dp)) { Text(t("Instalar ahora")) }
         Text(t("Se instala encima: no pierdes nada."), Modifier.padding(top = 4.dp), color = Muted, style = MaterialTheme.typography.bodySmall)
     }
+    SwitchLine(t("Actualizar Eco automáticamente"), t("Busca versiones nuevas en GitHub, comprueba su firma y las instala cuando no lo usas."), updates.automatic) { updates.automatic = it }
 }
 
 @Composable
@@ -137,7 +155,7 @@ private fun KeepListening(link: ComputerLink) {
 }
 
 @Composable
-fun Connection(state: ComputerLink.State, linked: Boolean) = Column {
+fun Connection(state: ComputerLink.State) = Column {
     when (state) {
         ComputerLink.State.Off -> {}
         ComputerLink.State.NoWifi -> Text(t("Conecta el móvil al wifi de casa para continuar."))
@@ -147,8 +165,7 @@ fun Connection(state: ComputerLink.State, linked: Boolean) = Column {
                 Icon(Icons.Rounded.Wifi, null, Modifier.size(20.dp), tint = Accent)
                 Text(state.note, Modifier.padding(start = 12.dp), fontWeight = FontWeight.SemiBold)
             }
-            Text(if (linked) t("En tu ordenador ya vinculado no hace falta código: abre Eco allí y se pondrá al día. Para añadir otro, escribe en él:")
-                else t("Abre Eco en el ordenador y escribe este código:"), Modifier.padding(top = 16.dp), color = Muted)
+            Text(t("Abre Eco en el ordenador y escribe este código. Solo hace falta la primera vez:"), Modifier.padding(top = 16.dp), color = Muted)
             Text(if (state.code.length == 10) state.code.take(5) + "-" + state.code.drop(5) else "…",
                 Modifier.padding(vertical = 10.dp).align(Alignment.CenterHorizontally).semantics { contentDescription = t("Código: {0}", state.code.toList().joinToString(" ")) },
                 fontFamily = FontFamily.Monospace, fontSize = 34.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold, color = Accent)

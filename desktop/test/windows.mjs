@@ -1,9 +1,9 @@
 // Drives the installed Eco on a real Windows, through WebView2's debugging port.
 // Eco has to be started with --remote-debugging-port=9222: see .github/workflows/instalador.yml.
-// Usage: node windows.mjs <Eco.exe> <folder with sample sounds> <folder for pictures>
+// Usage: node windows.mjs <EcoSonidos.exe> <folder with sample sounds> <folder for pictures>
 import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
@@ -48,6 +48,24 @@ try {
   console.log("onda dibujada:", await page.evaluate(() => { const c = document.getElementById("wave"); return c && c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some((v) => v > 0); }), "· carátulas:", await page.evaluate(() => [...document.querySelectorAll("#page .row img")].filter((i) => i.naturalWidth > 0).length));
   await page.screenshot({ path: join(pictures, "windows-reproductor.png") });
   await page.click("#b-play");
+  // Its own sped up of a piece, which goes round and round; then as it was saved again.
+  const heard = () => page.evaluate(() => ({ made: audio.src.startsWith("blob:"), seconds: audio.duration, playing: !audio.paused, at: audio.currentTime }));
+  await page.locator("#page .row .open").nth(0).click();
+  await page.waitForFunction(() => !audio.paused && audio.currentTime > 0.3);
+  const whole = (await heard()).seconds;
+  await page.click("#b-adjust");
+  await page.click(".chips button >> nth=2");
+  await page.waitForFunction((s) => audio.src.startsWith("blob:") && !audio.paused && Math.abs(audio.duration - s) < 0.3, whole / 1.25, { timeout: 20000 });
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: join(pictures, "windows-modificar.png") });
+  console.log("modificado:", await heard(), "guardado:", JSON.parse(readFileSync(join(data, "library.json"))).tracks[0].adjust);
+  await page.click(".adjust .end .plain");
+  await page.waitForFunction((s) => !audio.src.startsWith("blob:") && Math.abs(audio.duration - s) < 0.05, whole);
+  await page.click(".adjust .end .primary");
+  assert.equal(JSON.parse(readFileSync(join(data, "library.json"))).tracks[0].adjust, undefined);
+  await page.evaluate(() => setSleep(Date.now() + 1500));
+  await page.waitForFunction(() => audio.paused && sleep === null, null, { timeout: 5000 });
+  console.log("el temporizador la para");
   // Adding sounds without a phone: a video, the same one again and one that is no sound.
   const add = () => page.locator("#side .nav").nth(2).click();
   await add();
@@ -89,6 +107,10 @@ try {
   await page.locator("#side .nav").nth(3).click();
   await page.waitForSelector(".heard");
   await page.screenshot({ path: join(pictures, "windows-resumen.png") });
+  await page.click(".time > .primary");
+  const picture = join(process.env.USERPROFILE, "Pictures", `Eco ${new Date().getFullYear()}.png`);
+  for (let i = 0; !existsSync(picture); i++) { assert.ok(i < 20, "the picture of the year is not saved"); await page.waitForTimeout(500); }
+  copyFileSync(picture, join(pictures, "imagen-resumen.png"));
   await page.locator("#side .nav").nth(4).click();
   await page.selectOption("select", "de");
   await page.waitForFunction(() => document.querySelector("#page h1").textContent === "Einstellungen");

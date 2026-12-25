@@ -7,11 +7,12 @@ pub mod mp4;
 pub mod print;
 pub mod store;
 pub mod tiktok;
+pub mod update;
 pub mod web;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use client::{pairing_key, proof, Client, Fingerprint};
-use model::{AddAnswer, PairAnswer, SyncAnswer, SyncRequest, Track};
+use model::{AddAnswer, Operation, PairAnswer, SyncAnswer, SyncRequest, Track};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io;
@@ -90,10 +91,12 @@ fn pair_with(address: SocketAddr, code: &str, id: &str, name: &str) -> Result<Li
 
 /// Sends what changed here and copies what is new there. With `search_wifi` the phone is also looked for at new addresses.
 pub fn sync(store: &Mutex<Store>, search_wifi: bool, progress: &dyn Fn(usize, usize)) -> Result<(), Error> {
-    let (link, sent, listening, sounds) = {
+    let (link, sent, taken, listening, sounds) = {
         let s = store.lock().unwrap();
-        (s.state.link.clone().ok_or(Error::NotLinked)?, s.state.pending.clone(), s.state.listening.clone(), s.state.sounds.clone())
+        let sent: Vec<Operation> = s.state.pending.iter().filter(|o| s.state.phone_adjusts || !is_adjust(o)).cloned().collect();
+        (s.state.link.clone().ok_or(Error::NotLinked)?, sent, s.state.pending.len(), s.state.listening.clone(), s.state.sounds.clone())
     };
+    let kept = |o: &Operation, all: bool| is_adjust(o) && !all;
     let phone: Fingerprint = B64.decode(&link.fingerprint).ok().and_then(|f| f.try_into().ok()).ok_or(Error::NotLinked)?;
     let (address, mut client) = reach(&link, phone, search_wifi).ok_or(Error::NotFound)?;
 
@@ -118,7 +121,11 @@ pub fn sync(store: &Mutex<Store>, search_wifi: bool, progress: &dyn Fn(usize, us
     let music = {
         let mut s = store.lock().unwrap();
         // What was changed here while the phone answered is still waiting to be sent.
-        s.state.pending.drain(..sent.len());
+        let all = s.state.phone_adjusts;
+        let late = s.state.pending.split_off(taken);
+        s.state.pending.retain(|o| kept(o, all));
+        s.state.pending.extend(late);
+        s.state.phone_adjusts = answer.adjusts;
         let (old, new) = (std::mem::take(&mut s.library), answer.library);
         s.state.local.retain(|id| !new.tracks.iter().any(|t| t.id == *id));
         s.library = new;
@@ -167,6 +174,32 @@ pub fn sync(store: &Mutex<Store>, search_wifi: bool, progress: &dyn Fn(usize, us
     let mut s = store.lock().unwrap();
     s.state.last_sync = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     s.save().map_err(|_| Error::Disk)
+}
+
+fn is_adjust(op: &Operation) -> bool {
+    matches!(op, Operation::Adjust { .. })
+}
+
+/// Tells the phone what is playing here and hears what plays there: see `PlayerAsk` in Messages.kt. The connection is kept in
+/// `line` between one time and the next. The phone is only looked for where it was the last time.
+pub fn player(store: &Mutex<Store>, line: &Mutex<Option<Client>>, ask: &serde_json::Value) -> Result<serde_json::Value, Error> {
+    let link = store.lock().unwrap().state.link.clone().ok_or(Error::NotLinked)?;
+    let phone: Fingerprint = B64.decode(&link.fingerprint).ok().and_then(|f| f.try_into().ok()).ok_or(Error::NotLinked)?;
+    let body = serde_json::to_vec(ask).map_err(|_| Error::Cut)?;
+    let mut line = line.lock().unwrap();
+    let mut client = match line.take() {
+        Some(c) if c.fingerprint == phone => c,
+        _ => reach(&link, phone, false).ok_or(Error::NotFound)?.1,
+    };
+    let (status, answer) = client.post("/player", Some(&link.token), &body).map_err(|_| Error::Cut)?;
+    match status {
+        200 => {
+            *line = Some(client);
+            serde_json::from_slice(&answer).map_err(|_| Error::Cut)
+        }
+        404 => Err(Error::OldPhone),
+        _ => Err(Error::Cut),
+    }
 }
 
 fn unlink(store: &Mutex<Store>) -> Error {
@@ -255,7 +288,7 @@ fn search(own: &[Ipv4Addr]) -> Vec<SocketAddr> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Library, Operation};
+    use crate::model::{Adjust, Library};
 
     #[test]
     fn codes_forgive_how_they_are_typed() {
@@ -288,6 +321,23 @@ mod tests {
         assert!(l.tracks[0].favorite);
         assert_eq!(l.playlists.len(), 1);
         assert_eq!(l.playlists[0].track_ids, ["a"]);
+    }
+
+    #[test]
+    fn adjustments_match_the_phone() {
+        let json = r#"{"type":"adjust","trackId":"a","adjust":{"speed":9.0,"startMs":1000}}"#;
+        let op: Operation = serde_json::from_str(json).unwrap();
+        let mut l = Library { tracks: vec![Track { id: "a".into(), duration_ms: 20_000, ..Default::default() }], playlists: vec![] };
+        l.apply(&op);
+        assert_eq!(l.tracks[0].adjust, Some(Adjust { speed: 2.0, start_ms: 1000, ..Default::default() }));
+        // What the phone leaves out is as saved.
+        assert_eq!(serde_json::from_str::<Track>(r#"{"id":"a","title":"","artist":"","audioFile":"","adjust":{"tone":-2.0}}"#).unwrap().adjust, Some(Adjust { tone: Some(-2.0), ..Default::default() }));
+        l.apply(&Operation::Adjust { track_id: "a".into(), adjust: Some(Adjust::default()) });
+        assert_eq!(l.tracks[0].adjust, None);
+        let clean = |a: Adjust| a.clean(20_000);
+        assert_eq!(clean(Adjust { speed: 1.001, end_ms: Some(20_000), ..Default::default() }), None);
+        assert_eq!(clean(Adjust { start_ms: 50_000, end_ms: Some(3), ..Default::default() }), Some(Adjust { start_ms: 19_500, ..Default::default() }));
+        assert_eq!(clean(Adjust { speed: 1.5, tone: Some(0.0), ..Default::default() }), Some(Adjust { speed: 1.5, tone: Some(0.0), ..Default::default() }));
     }
 
     /// Needs the real server: `gradle :core:fakePhone --args=<folder>`, with ECO_PHONE=<folder>.
@@ -345,6 +395,27 @@ mod tests {
             assert_eq!(s.library.tracks[0].title, "Desde el PC");
             assert!(s.library.playlists.iter().find(|p| p.id == "pc-1").unwrap().track_ids.contains(&card.id));
             assert!(dir.join("music").join(format!("{}.jpg", card.id)).is_file());
+        }
+
+        // A sound changed here is changed there, now that the phone has said that it understands it.
+        store.lock().unwrap().edit(Operation::Adjust { track_id: card.id.clone(), adjust: Some(Adjust { speed: 1.25, volume: 0.5, ..Default::default() }) }).unwrap();
+        // One changed before knowing it waits without holding up anything else.
+        store.lock().unwrap().state.phone_adjusts = false;
+        sync(&store, false, &|_, _| {}).unwrap();
+        {
+            let s = store.lock().unwrap();
+            assert!(s.state.pending.len() == 1 && s.state.phone_adjusts);
+            assert_eq!(s.library.tracks[0].adjust.as_ref().unwrap().speed, 1.25);
+        }
+        sync(&store, false, &|_, _| {}).unwrap();
+        assert!(store.lock().unwrap().state.pending.is_empty());
+        assert_eq!(store.lock().unwrap().library.tracks[0].adjust, Some(Adjust { speed: 1.25, volume: 0.5, ..Default::default() }));
+
+        // The same connection is used again and again to know what plays on the phone.
+        let line = Mutex::new(None);
+        for _ in 0..3 {
+            let answer = player(&store, &line, &serde_json::json!({ "now": { "sound": first.id, "atMs": 5 } })).unwrap();
+            assert!(answer["now"].is_null() && line.lock().unwrap().is_some());
         }
 
         // A device with another certificate is not the phone, even at its address.

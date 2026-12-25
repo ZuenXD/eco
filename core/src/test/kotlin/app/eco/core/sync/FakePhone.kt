@@ -30,7 +30,7 @@ class FakePhone(val dir: File, var lib: Library, port: Int = 0, address: InetAdd
             init(KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(ks, "secret".toCharArray()) }.keyManagers, null, null)
         }
         socket = ssl.serverSocketFactory.createServerSocket(port, 50, address)
-        server = SyncServer(socket, fingerprint, this) { if (it is SyncEvent.NewCode) code = it.code; onEvent(it) }
+        server = SyncServer(socket, fingerprint, this, true) { if (it is SyncEvent.NewCode) code = it.code; onEvent(it) }
         server.start()
     }
 
@@ -43,6 +43,9 @@ class FakePhone(val dir: File, var lib: Library, port: Int = 0, address: InetAdd
     override fun computers() = paired.values.toList()
     override fun saveComputer(computer: Computer) { paired[computer.id] = computer }
     override fun update(change: (Library) -> Library) { lib = change(lib) }
+    @Volatile var asked: PlayerAsk? = null
+    @Volatile var says = PlayerAnswer()
+    override fun player(computer: Computer, ask: PlayerAsk): PlayerAnswer { asked = ask; return says }
     override fun updateListening(change: (Listening) -> Listening) { heard = change(heard) }
 }
 

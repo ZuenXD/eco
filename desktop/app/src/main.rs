@@ -2,8 +2,10 @@
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use eco_sync::add::{self, AddError, Card, Draft, Heard};
+use eco_sync::client::Client;
 use eco_sync::model::{Library, Operation, Sounds, Years};
 use eco_sync::tiktok::{self, Page};
+use eco_sync::update::{Release, UpdateError, Updater};
 use eco_sync::web::Web;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc;
@@ -15,13 +17,38 @@ use eco_sync::Error;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
 struct Eco {
     store: Mutex<Store>,
     syncing: AtomicBool,
     /// The sound being added, until it is saved.
     draft: Mutex<Option<Draft>>,
+    updater: Updater,
+    update: Mutex<Update>,
+    /// Open connection with the phone, to know what plays there.
+    line: Mutex<Option<Client>>,
+    /// Told by hand to update, whatever the setting says.
+    wanted: AtomicBool,
+}
+
+/// How the search for a new version is going.
+#[derive(Clone, Default, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+enum Update {
+    #[default]
+    Idle,
+    Checking,
+    Latest,
+    /// Could not be looked for.
+    Failed,
+    Found { version: String, notes: String, #[serde(skip)] release: Release },
+    Downloading { version: String },
+    /// Could not be downloaded.
+    Cut,
+    /// Its signature is not Eco's.
+    Refused,
+    Ready { version: String },
 }
 
 /// Everything the window shows.
@@ -42,11 +69,13 @@ struct View {
     version: &'static str,
     repo: &'static str,
     system: String,
+    auto_update: bool,
+    update: Update,
 }
 
 fn explain(e: Error) -> String {
     match e {
-        Error::NotFound => "No encuentro el móvil. Comprueba que los dos estén en el mismo wifi y que en Eco del móvil esté abierta la pantalla «Conectar con el ordenador».",
+        Error::NotFound => "No encuentro el móvil. Comprueba que los dos estén en el mismo wifi y que Eco esté abierto en el móvil. La primera vez, además, en la pantalla «Conectar con el ordenador».",
         Error::WrongCode => "Ese código no es correcto. Mira el que sale ahora en el móvil.",
         Error::BadCode => "El código tiene 10 letras y números.",
         Error::BadAddress => "La dirección es como 192.168.1.34. Sale en el móvil, debajo del código.",
@@ -108,6 +137,8 @@ fn view(eco: State<Eco>) -> View {
         version: env!("CARGO_PKG_VERSION"),
         repo: env!("ECO_REPO"),
         system: std::env::consts::OS.into(),
+        auto_update: !s.state.no_auto_update,
+        update: eco.update.lock().unwrap().clone(),
     }
 }
 
@@ -156,6 +187,46 @@ fn edit(eco: State<Eco>, op: Operation) -> Result<(), String> {
 fn listened(eco: State<Eco>, year: i32, ms: u64, sound: String) -> Result<(), String> {
     // The window reports every few seconds; anything longer is a clock jump.
     eco.store.lock().unwrap().listened(year, ms.min(60_000), &sound).map_err(|_| explain(Error::Disk))
+}
+
+/// Tells the phone what is playing here and brings back what plays there. The window asks at each "tick".
+#[tauri::command]
+async fn player(app: AppHandle, ask: serde_json::Value) -> Result<serde_json::Value, &'static str> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let eco = app.state::<Eco>();
+        eco_sync::player(&eco.store, &eco.line, &ask).map_err(|e| if e == Error::OldPhone { "old" } else { "away" })
+    })
+    .await
+    .map_err(|_| "away")?
+}
+
+/// The window's own clocks almost stop while it is minimised, so this one is kept here.
+fn keep_ticking(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(1));
+        if app.state::<Eco>().store.lock().unwrap().state.link.is_some() {
+            let _ = app.emit("tick", ());
+        }
+    });
+}
+
+/// Leaves a picture made in the window among the person's own, and shows where it is.
+#[tauri::command]
+async fn save_picture(app: AppHandle, request: Request<'_>) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let (data, year) = (body(&request), header(&request, "year"));
+    let named = year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit());
+    away(app, move |app, _| {
+        if !named || !data.starts_with(b"\x89PNG") {
+            return Err(AddError::Disk);
+        }
+        let folder = app.path().picture_dir().or_else(|_| app.path().download_dir()).map_err(|_| AddError::Disk)?;
+        let file = folder.join(format!("Eco {year}.png"));
+        std::fs::create_dir_all(&folder).and_then(|_| std::fs::write(&file, data)).map_err(|_| AddError::Disk)?;
+        let _ = app.opener().reveal_item_in_dir(&file);
+        Ok(())
+    })
+    .await
 }
 
 /// Work that must not hold the window up.
@@ -305,12 +376,120 @@ fn strings(language: String) -> &'static str {
 #[tauri::command]
 fn open_page(app: AppHandle, path: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
-    let known = path.strip_prefix("releases/tag/v").is_some_and(|v| v.bytes().all(|b| b.is_ascii_digit() || b == b'.')) || path == "issues/new?template=sugerencia.yml" || path == "issues/new?template=fallo.yml";
-    if !known {
+    if path != "issues/new?template=sugerencia.yml" && path != "issues/new?template=fallo.yml" {
         return Err(explain(Error::BadAddress));
     }
-    let version = if path.starts_with("issues") { concat!("&version=", env!("CARGO_PKG_VERSION"), "+(Windows)") } else { "" };
+    let version = concat!("&version=", env!("CARGO_PKG_VERSION"), "+(Windows)");
     app.opener().open_url(format!("https://github.com/{}/{path}{version}", env!("ECO_REPO")), None::<&str>).map_err(|e| e.to_string())
+}
+
+fn show(app: &AppHandle, eco: &Eco, update: Update) {
+    *eco.update.lock().unwrap() = update.clone();
+    let _ = app.emit("update", update);
+}
+
+fn automatic(eco: &Eco) -> bool {
+    !eco.store.lock().unwrap().state.no_auto_update
+}
+
+fn is_busy(update: &Update) -> bool {
+    matches!(update, Update::Checking | Update::Downloading { .. })
+}
+
+/// Looks for a new version. By itself, Eco also downloads it, and keeps quiet about anything that goes wrong.
+fn look(app: &AppHandle, by_hand: bool) {
+    let eco = app.state::<Eco>();
+    let before = {
+        let mut now = eco.update.lock().unwrap();
+        if is_busy(&now) {
+            return;
+        }
+        std::mem::replace(&mut *now, Update::Checking)
+    };
+    let _ = app.emit("update", Update::Checking);
+    let waiting = eco.updater.ready();
+    let next = match eco.updater.find() {
+        // The one already here is still the newest.
+        Ok(Some(r)) if waiting.as_deref() == Some(&r.version) => Update::Ready { version: r.version },
+        Ok(Some(r)) if automatic(&eco) => return fetch(app, r, by_hand),
+        Ok(Some(r)) => Update::Found { version: r.version.clone(), notes: r.notes.clone(), release: r },
+        Ok(None) => Update::Latest,
+        Err(_) => match waiting {
+            Some(version) => Update::Ready { version },
+            None if by_hand => Update::Failed,
+            None => before,
+        },
+    };
+    show(app, &eco, next);
+}
+
+fn fetch(app: &AppHandle, release: Release, by_hand: bool) {
+    let eco = app.state::<Eco>();
+    show(app, &eco, Update::Downloading { version: release.version.clone() });
+    let next = match eco.updater.download(&release) {
+        Ok(()) if by_hand || automatic(&eco) => Update::Ready { version: release.version },
+        // Turned off while it was downloading.
+        Ok(()) => {
+            eco.updater.discard();
+            Update::Idle
+        }
+        Err(UpdateError::BadSignature) => Update::Refused,
+        Err(_) if by_hand => Update::Cut,
+        Err(_) => Update::Idle,
+    };
+    show(app, &eco, next);
+}
+
+#[tauri::command]
+async fn look_for_update(app: AppHandle) {
+    let _ = tauri::async_runtime::spawn_blocking(move || look(&app, true)).await;
+}
+
+/// Downloads the version that was found, to install it when Eco closes.
+#[tauri::command]
+async fn get_update(app: AppHandle) {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let eco = app.state::<Eco>();
+        let Update::Found { release, .. } = eco.update.lock().unwrap().clone() else { return };
+        eco.wanted.store(true, Ordering::SeqCst);
+        fetch(&app, release, true);
+    })
+    .await;
+}
+
+#[tauri::command]
+async fn set_auto_update(app: AppHandle, on: bool) -> Result<(), String> {
+    let saved = {
+        let eco = app.state::<Eco>();
+        let mut store = eco.store.lock().unwrap();
+        store.state.no_auto_update = !on;
+        store.save()
+    };
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let eco = app.state::<Eco>();
+        if on {
+            look(&app, false);
+        } else {
+            eco.wanted.store(false, Ordering::SeqCst);
+            if !is_busy(&eco.update.lock().unwrap()) {
+                eco.updater.discard();
+                show(&app, &eco, Update::Idle);
+            }
+        }
+    })
+    .await;
+    saved.map_err(|_| explain(Error::Disk))
+}
+
+/// Once Eco is open, and then a few times a day for whoever leaves it open.
+fn keep_updated(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(3));
+        if automatic(&app.state::<Eco>()) {
+            look(&app, false);
+        }
+        std::thread::sleep(Duration::from_secs(8 * 3600));
+    });
 }
 
 fn main() {
@@ -325,10 +504,21 @@ fn main() {
         .setup(|app| {
             let store = Store::open(&app.path().app_data_dir()?)?;
             store.save()?;
-            app.manage(Eco { store: Mutex::new(store), syncing: AtomicBool::new(false), draft: Mutex::new(None) });
+            let updater = Updater::new(app.path().app_local_data_dir()?.join("update"), env!("ECO_SITE"), env!("ECO_REPO"), env!("ECO_KEY"), env!("CARGO_PKG_VERSION"));
+            app.manage(Eco { store: Mutex::new(store), syncing: AtomicBool::new(false), draft: Mutex::new(None), updater, line: Mutex::new(None), update: Mutex::default(), wanted: AtomicBool::new(false) });
+            keep_updated(app.handle().clone());
+            keep_ticking(app.handle().clone());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![view, pair, sync, edit, listened, strings, open_page, find, open_file, draft_cover, draft_audio, draft_heard, save, unheard, learn, remove, rename])
-        .run(tauri::generate_context!())
-        .expect("Eco could not start");
+        .invoke_handler(tauri::generate_handler![view, pair, sync, edit, listened, strings, open_page, find, open_file, draft_cover, draft_audio, draft_heard, save, unheard, learn, remove, rename, look_for_update, get_update, set_auto_update, player, save_picture])
+        .build(tauri::generate_context!())
+        .expect("Eco could not start")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                let eco = app.state::<Eco>();
+                if cfg!(windows) && (automatic(&eco) || eco.wanted.load(Ordering::SeqCst)) {
+                    eco.updater.install();
+                }
+            }
+        });
 }

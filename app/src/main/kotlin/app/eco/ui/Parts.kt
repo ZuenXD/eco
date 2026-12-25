@@ -66,7 +66,7 @@ fun TrackRow(track: Track, cover: File?, playing: Boolean, note: String?, onPlay
             Text(track.title, style = MaterialTheme.typography.titleMedium, color = animateColorAsState(if (playing) Accent else Paper, label = "title").value, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (track.favorite) Icon(Icons.Rounded.Favorite, t("Favorito"), Modifier.padding(end = 4.dp).size(13.dp), tint = Accent)
-                Text("${track.artist} · ${formatTime(track.durationMs)}", style = MaterialTheme.typography.bodyMedium, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${track.artist} · ${formatTime(track.playedMs)}", style = MaterialTheme.typography.bodyMedium, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = Accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

@@ -28,6 +28,9 @@
   <symbol id="i-delete" viewBox="0 0 24 24"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zM19 4h-3.5l-1-1h-5l-1 1H5v2h14z"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><path d="M19.14 12.94a7 7 0 0 0 .06-.94 7 7 0 0 0-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.61l-1.92-3.32a.5.5 0 0 0-.59-.22l-2.39.96a7 7 0 0 0-1.62-.94l-.36-2.54a.5.5 0 0 0-.48-.41h-3.84a.5.5 0 0 0-.47.41l-.36 2.54a7 7 0 0 0-1.62.94l-2.39-.96a.5.5 0 0 0-.59.22L2.74 8.87a.5.5 0 0 0 .12.61l2.03 1.58a7 7 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54a7 7 0 0 0 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.5.5 0 0 0-.12-.61zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><path d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12zm3 4H8a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11z"/></symbol>
+  <symbol id="i-tune" viewBox="0 0 24 24"><path d="M3 17v2h6v-2zM3 5v2h10V5zm10 16v-2h8v-2h-8v-2h-2v6zM7 9v2H3v2h4v2h2V9zm14 4v-2H11v2zm-6-4h2V7h4V5h-4V3h-2z"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36A5.4 5.4 0 0 1 12 6.1c0-1.17.37-2.25 1-3.05A9 9 0 0 0 12 3z"/></symbol>
+  <symbol id="i-devices" viewBox="0 0 24 24"><path d="M4 6h18V4H4a2 2 0 0 0-2 2v11H0v3h14v-3H4zm19 2h-6a1 1 0 0 0-1 1v10c0 .55.45 1 1 1h6c.55 0 1-.45 1-1V9a1 1 0 0 0-1-1zm-1 9h-4v-7h4z"/></symbol>
   <symbol id="i-logo" viewBox="30 24 52 60"><circle cx="42" cy="54" r="7"/><g fill="none" stroke="currentColor" stroke-width="5.5" stroke-linecap="round"><path d="M54.5 42.5a17 17 0 0 1 0 23"/><path d="M62 35.5a27 27 0 0 1 0 37" opacity=".8"/><path d="M69.5 28.8a37 37 0 0 1 0 50.4" opacity=".47"/></g></symbol>
 </svg>
 
@@ -46,12 +49,13 @@
     </div>
     <div class="seek"><span id="t-now">0:00</span><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Posición"><span id="t-end">0:00</span></div>
   </div>
-  <div class="extra"><button id="b-lyrics" class="icon" aria-label="Letra" aria-pressed="false"><svg><use href="#i-lyrics"/></svg></button><svg class="still"><use href="#i-volume"/></svg><input id="volume" type="range" min="0" max="100" value="100" aria-label="Volumen"></div>
+  <div class="extra"><button id="b-adjust" class="icon"><svg><use href="#i-tune"/></svg></button><button id="b-sleep" class="icon"><svg><use href="#i-moon"/></svg><i hidden></i></button><button id="b-device" class="icon"><svg><use href="#i-devices"/></svg></button><button id="b-lyrics" class="icon" aria-label="Letra" aria-pressed="false"><svg><use href="#i-lyrics"/></svg></button><svg class="still"><use href="#i-volume"/></svg><input id="volume" type="range" min="0" max="100" value="100" aria-label="Volumen"></div>
 </footer>
 <div id="menu" role="menu" hidden></div>
 <dialog id="ask"></dialog>
 <div id="toast" role="status" hidden></div>
 <audio id="audio"></audio>
+<script src="adjust.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

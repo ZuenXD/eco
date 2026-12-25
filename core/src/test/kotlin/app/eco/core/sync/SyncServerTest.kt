@@ -88,6 +88,25 @@ class SyncServerTest {
         for (bad in listOf("private.txt", "../a.audio", "%2e%2e/x", "falta.jpg", "")) assertEquals(bad, 404, call("/file/$bad", token = token).first)
     }
 
+    @Test fun aKnownComputerNeedsNoCode() {
+        val token = pair(phone.code).second!!.token
+        val seen = phone.code
+        phone.server.inviting = false
+        assertEquals(200, call("/sync", "{}", token).first)
+        assertEquals(404, pair(seen).first); assertEquals(404, pair(phone.code).first)
+        phone.server.inviting = true
+        assertEquals(403, pair(seen).first); assertEquals(200, pair(phone.code).first)
+    }
+
+    @Test fun musicMovesFromOneToTheOther() {
+        val token = pair(phone.code).second!!.token
+        assertEquals(401, call("/player", "{}").first)
+        phone.says = PlayerAnswer(now = Playing("a", 1500), give = true)
+        val (status, text) = call("/player", """{"now":{"sound":"a","atMs":5},"play":{"sound":"a","queue":["a","b"],"repeat":"one"}}""", token)
+        assertEquals(200, status); assertEquals(phone.says, json.decodeFromString(PlayerAnswer.serializer(), text))
+        assertEquals(listOf("a", "b"), phone.asked!!.play!!.queue); assertEquals("one", phone.asked!!.play!!.repeat)
+    }
+
     @Test fun nothingWithoutTheKey() {
         assertEquals(401, call("/sync", "{}").first)
         assertEquals(401, call("/file/a.audio", token = b64.encodeToString(ByteArray(32))).first)

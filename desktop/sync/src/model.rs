@@ -24,6 +24,41 @@ pub struct Track {
     pub favorite: bool,
     #[serde(default)]
     pub lyrics: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adjust: Option<Adjust>,
+}
+
+/// How a sound is played instead of as it was saved: see `Adjust.kt`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Adjust {
+    pub speed: f64,
+    pub tone: Option<f64>,
+    pub start_ms: i64,
+    pub end_ms: Option<i64>,
+    pub volume: f64,
+}
+
+impl Default for Adjust {
+    fn default() -> Self {
+        Adjust { speed: 1.0, tone: None, start_ms: 0, end_ms: None, volume: 1.0 }
+    }
+}
+
+impl Adjust {
+    /// Same limits as on the phone. Nothing is left when it would change nothing.
+    pub fn clean(&self, duration_ms: u64) -> Option<Adjust> {
+        const LEAST: i64 = 500;
+        let total = duration_ms.min(i64::MAX as u64) as i64;
+        let near = |a: f64, b: f64| (a - b).abs() < 0.005;
+        let round = |v: f64| if near(v, 1.0) { 1.0 } else { v };
+        let (speed, volume) = (round(self.speed.clamp(0.5, 2.0)), round(self.volume.clamp(0.1, 2.0)));
+        let long = total >= LEAST;
+        let start_ms = if long { self.start_ms.clamp(0, total - LEAST) } else { 0 };
+        let end_ms = self.end_ms.filter(|_| long).map(|e| e.clamp(start_ms + LEAST, total)).filter(|e| *e < total);
+        let tone = self.tone.map(|t| t.clamp(-12.0, 12.0)).filter(|t| speed != 1.0 || !near(*t, 0.0));
+        Some(Adjust { speed, tone, start_ms, end_ms, volume }).filter(|a| *a != Adjust::default())
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -53,6 +88,8 @@ pub enum Operation {
     DeletePlaylist { id: String },
     AddToPlaylist { playlist_id: String, track_id: String },
     RemoveFromPlaylist { playlist_id: String, track_id: String },
+    /// Only sent to phones that say they understand it.
+    Adjust { track_id: String, adjust: Option<Adjust> },
 }
 
 impl Library {
@@ -81,6 +118,9 @@ impl Library {
             Operation::RemoveFromPlaylist { playlist_id, track_id } => {
                 self.playlists.iter_mut().filter(|p| p.id == *playlist_id).for_each(|p| p.track_ids.retain(|t| t != track_id))
             }
+            Operation::Adjust { track_id, adjust } => {
+                self.tracks.iter_mut().filter(|t| t.id == *track_id).for_each(|t| t.adjust = adjust.as_ref().and_then(|a| a.clean(t.duration_ms)))
+            }
         }
     }
 }
@@ -106,6 +146,9 @@ pub struct SyncAnswer {
     pub sounds: Sounds,
     #[serde(default)]
     pub waves: BTreeMap<String, String>,
+    /// Whether the phone understands `Operation::Adjust`.
+    #[serde(default)]
+    pub adjusts: bool,
 }
 
 #[derive(Deserialize)]

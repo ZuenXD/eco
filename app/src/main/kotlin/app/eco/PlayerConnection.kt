@@ -14,6 +14,7 @@ import androidx.media3.common.util.Util
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import app.eco.core.Track
+import app.eco.core.sync.Playing
 import com.google.common.util.concurrent.ListenableFuture
 
 /** What the screens see and use of the player. */
@@ -28,8 +29,10 @@ class PlayerConnection(private val context: Context) {
     var repeat by mutableStateOf(Player.REPEAT_MODE_OFF); private set
     var failed by mutableStateOf(false)
 
-    val position get() = controller?.currentPosition?.coerceAtLeast(0) ?: 0
-    val duration get() = controller?.duration?.coerceAtLeast(0) ?: 0
+    /** Both as they are heard: a sound at twice its speed lasts half as long. */
+    val position get() = controller?.run { (currentPosition.coerceAtLeast(0) / speed).toLong() } ?: 0
+    val duration get() = controller?.run { (duration.coerceAtLeast(0) / speed).toLong() } ?: 0
+    private val Player.speed get() = playbackParameters.speed.takeIf { it > 0 } ?: 1f
 
     fun connect() {
         val f = MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync()
@@ -71,6 +74,17 @@ class PlayerConnection(private val context: Context) {
         c.prepare(); c.play()
     }
 
+    /** Goes on with what another device was playing. */
+    fun resume(tracks: List<Track>, from: Playing) = withPlayer { c ->
+        val at = tracks.indexOfFirst { it.id == from.sound }.coerceAtLeast(0)
+        c.shuffleModeEnabled = from.shuffle
+        c.repeatMode = when (from.repeat) { "one" -> Player.REPEAT_MODE_ONE; "all" -> Player.REPEAT_MODE_ALL; else -> Player.REPEAT_MODE_OFF }
+        c.setMediaItems(items(tracks), at, (from.atMs * (tracks[at].adjust?.speed ?: 1f)).toLong())
+        c.prepare(); if (from.playing) c.play()
+    }
+
+    fun loop() = withPlayer { it.repeatMode = if (it.repeatMode == Player.REPEAT_MODE_ONE) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE }
+
     fun playShuffled(tracks: List<Track>) = withPlayer { c ->
         if (tracks.isEmpty()) return@withPlayer
         c.shuffleModeEnabled = true
@@ -89,7 +103,7 @@ class PlayerConnection(private val context: Context) {
 
     fun next() = withPlayer { it.seekToNext() }
     fun previous() = withPlayer { it.seekToPrevious() }
-    fun seek(ms: Long) = withPlayer { it.seekTo(ms) }
+    fun seek(ms: Long) = withPlayer { it.seekTo((ms * it.speed).toLong()) }
     fun toggleShuffle() = withPlayer { it.shuffleModeEnabled = !it.shuffleModeEnabled }
     fun cycleRepeat() = withPlayer {
         it.repeatMode = when (it.repeatMode) {

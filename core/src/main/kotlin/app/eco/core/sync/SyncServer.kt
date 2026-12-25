@@ -31,6 +31,7 @@ interface SyncData {
     fun saveComputer(computer: Computer)
     fun update(change: (Library) -> Library)
     fun updateListening(change: (Listening) -> Listening)
+    fun player(computer: Computer, ask: PlayerAsk): PlayerAnswer = PlayerAnswer()
 }
 
 sealed interface SyncEvent {
@@ -44,13 +45,15 @@ sealed interface SyncEvent {
 }
 
 /**
- * The phone's side of the sync: a very small HTTPS server that understands five requests and nothing else.
- * [socket] must be a TLS socket whose certificate has this SHA-256 [fingerprint].
+ * The phone's side of the sync: a very small HTTPS server that understands six requests and nothing else.
+ * [socket] must be a TLS socket whose certificate has this SHA-256 [fingerprint]. Computers that were already paired are always
+ * let in; new ones, only while [inviting].
  */
 class SyncServer(
     private val socket: ServerSocket,
     private val fingerprint: ByteArray,
     private val data: SyncData,
+    inviting: Boolean = true,
     private val onEvent: (SyncEvent) -> Unit,
 ) : Closeable {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -60,6 +63,9 @@ class SyncServer(
     private var code = ""
     private var key: ByteArray? = null
     private var failures = 0
+    /** Changing it also changes the code, so that one seen earlier is of no use. */
+    @Volatile var inviting = inviting
+        set(value) { if (value != field) { field = value; renewCode() } }
     /** Names of the files announced by a computer, and of those that have already arrived. */
     private val expected = mutableSetOf<String>()
     private val incoming = mutableSetOf<String>()
@@ -147,11 +153,12 @@ class SyncServer(
 
     /** Returns whether the connection may be used again. */
     private fun answer(r: Request, out: OutputStream): Boolean {
-        if (r.method == "POST" && r.path == "/pair") return pair(r, out)
+        if (r.method == "POST" && r.path == "/pair") return if (inviting) pair(r, out) else reply(out, 404)
         val computer = r.token?.let(::owner) ?: return reply(out, 401)
         return when {
             r.method == "POST" && r.path == "/sync" -> sync(computer, r, out)
             r.method == "GET" && r.path.startsWith("/file/") -> sendFile(computer, r.path.removePrefix("/file/"), out)
+            r.method == "POST" && r.path == "/player" -> reply(out, PlayerAnswer.serializer(), data.player(computer, json.decodeFromString(PlayerAsk.serializer(), r.body)))
             r.method == "POST" && r.path == "/add" -> add(computer, r, out)
             r.file != null -> receive(computer, r.path.removePrefix("/add/"), r.file, r.length, out)
             r.method == "POST" && r.path == "/done" -> { onEvent(SyncEvent.Done(computer.name)); reply(out, SyncRequest.serializer(), SyncRequest()) }
@@ -197,7 +204,7 @@ class SyncServer(
         onEvent(SyncEvent.Synced(computer.name))
         val elsewhere = data.listening().without(computer.id)
         val originals = data.repeated()
-        return reply(out, SyncAnswer.serializer(), SyncAnswer(data.phoneName, library, elsewhere.allTotals(), files, originals.keys, originals, elsewhere.allSoundTotals(), waves(library)))
+        return reply(out, SyncAnswer.serializer(), SyncAnswer(data.phoneName, library, elsewhere.allTotals(), files, originals.keys, originals, elsewhere.allSoundTotals(), waves(library), adjusts = true))
     }
 
     /** Announces a sound saved on the computer. It joins the library once its files have arrived. */

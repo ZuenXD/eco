@@ -17,11 +17,15 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.eco.core.Adjust
 import app.eco.core.Library
 import app.eco.core.Listening
 import app.eco.core.Release
 import app.eco.core.Strings
 import app.eco.core.Track
+import app.eco.core.sync.Computer
+import app.eco.core.sync.PlayerAsk
+import app.eco.core.sync.Playing
 import app.eco.core.waveform
 import app.eco.core.yearSummary
 import app.eco.ui.*
@@ -70,7 +74,8 @@ class ScreenPicturesTest {
     }
 
     private fun ui(repo: Repository, player: PlayerConnection) = EcoUi(repo, player, app.lyrics, {}, {}, ComputerLink(repo) { emptyMap() }, app.transfer, {}, {},
-        UpdateChecker(app.scope, "yo/eco", "1.3"), LanguageChoice(app) {}, {}) { t -> waveform(FloatArray(900) { i -> (0.35f + 0.3f * kotlin.math.sin(i / 23f + t.title.length) + 0.3f * kotlin.math.sin(i / 7f)).coerceAtLeast(0.02f) }) }
+        Updater(app, app.scope, "yo/eco", "1.3"), LanguageChoice(app) {}, {}, { t -> waveform(FloatArray(900) { i -> (0.35f + 0.3f * kotlin.math.sin(i / 23f + t.title.length) + 0.3f * kotlin.math.sin(i / 7f)).coerceAtLeast(0.02f) }) },
+        app.handoff, app.sleep, {}, { _, _ -> })
 
     private fun state(p: PlayerConnection, name: String, value: Any) {
         val f = PlayerConnection::class.java.getDeclaredField("$name\$delegate").apply { isAccessible = true }
@@ -116,11 +121,26 @@ class ScreenPicturesTest {
     @Test fun story1() = story(1)
     @Test fun story2() = story(2)
     @Test fun story3() = story(3)
-    @Test fun settings() = picture("12-ajustes") { SettingsScreen(ui().apply { updates.state = UpdateChecker.State.Found(Release("1.4", "- Más rápido\n- Arreglos", "x")) }) {} }
+    @Test fun settings() = picture("12-ajustes") { SettingsScreen(ui().apply { updates.state = Updater.State.Found(Release("1.4", "- Más rápido\n- Arreglos", "x")) }) {} }
     @Test fun german() { Strings.use("de", "es"); try { picture("30-aleman") { SettingsScreen(ui()) {} } } finally { Strings.use("es", "es") } }
     @Test fun repeatedList() { app.repo.update { lib }; picture("15-repetidos") { CollectionScreen(ui().apply { repeated = mapOf("s3" to "s1", "s4" to "s2") }, lib, REPEATED) {} } }
     @Test fun connection() = picture("13-codigo") {
-        Column(Modifier.padding(20.dp)) { Connection(ComputerLink.State.On("K7QM2XPD9F", "192.168.1.34", "Esperando al ordenador…"), linked = false) }
+        Column(Modifier.padding(20.dp)) { Connection(ComputerLink.State.On("K7QM2XPD9F", "192.168.1.34", "Esperando al ordenador…")) }
+    }
+    @Test fun adjust() = picture("16-modificar") { Column { AdjustSheet(ui("s1"), lib.track("s1")!!.copy(adjust = Adjust(1.25f, startMs = 4_000, endMs = 15_300, volume = 1.3f))) } }
+    @Test fun adjustTone() = picture("17-tono") { Column { AdjustSheet(ui("s1"), lib.track("s1")!!.copy(adjust = Adjust(0.85f, tone = -2f))) } }
+    @Test fun sleep() { app.sleep.minutes(30); try { picture("18-temporizador") { Column { SleepSheet(ui("s1")) {} } } } finally { app.sleep.cancel() } }
+    @Test fun devices() {
+        app.repo.update { lib }
+        app.handoff.reply(Computer("pc", "PC-DE-ANA", ""), PlayerAsk(now = Playing("s1")))
+        picture("19-dispositivos") { Column { DevicesSheet(ui(), lib) {} } }
+        app.handoff.reply(Computer("pc", "PC-DE-ANA", ""), PlayerAsk(now = Playing("s1")))
+        picture("19-suena-en-el-pc") { EcoApp(ui()) {} }
+    }
+    @Test fun updateReady() { app.repo.update { lib }; picture("2-actualizar") { EcoApp(ui().apply { updates.state = Updater.State.Ready("1.6") }) {} } }
+    @Test fun yearPicture() {
+        val p = yearPicture(yearSummary(lib, heard, 2028).copy(saved = 5)) { app.repo.cover(lib.track(listOf("s0", "s3", "s1", "s4", "s2")[it])!!) }
+        File(out, "25-imagen-resumen.png").outputStream().use { p.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
     @Test fun search() = picture("6-buscar") { SearchScreen(ui(), lib) }
     @Test fun trackMenu() = picture("7-menu") { Overlays(ui().apply { overlay = Overlay.TrackMenu("s1", "p1") }, lib) }

@@ -14,21 +14,25 @@
 ## Qué hace
 - **Guarda en dos toques:** en TikTok, *Compartir → Eco → Guardar*. Se queda la versión que has oído: acelerada, cortada o sin nombre.
 - **Suena sin conexión:** playlists, favoritos, bucle, aleatorio, letra y la onda del sonido.
+- **Tu propia versión:** cambia la velocidad, el tono y el volumen, o recorta un trozo y ponlo en bucle. El original no se toca.
+- **Para dormir:** un temporizador baja la música y la para.
 - **Avisa de los repetidos:** compara cómo suenan, no cómo se llaman.
-- **Resumen del año:** minutos y sonidos más escuchados.
+- **Resumen del año:** minutos y sonidos más escuchados, también como imagen para compartir.
 - **También en Windows:** úsalo solo en el ordenador o ponlo al día con el móvil por el wifi de casa, sin servidores.
+  La música pasa de uno a otro y sigue por donde iba.
 - **En tu idioma:** español, inglés, portugués, francés, italiano y alemán.
 
 ## Privacidad
 Sin cuentas, anuncios ni rastreadores. Todo se queda en tus aparatos. Eco solo se conecta a TikTok para guardar un sonido, a
-lrclib.net si buscas una letra y a GitHub si buscas actualizaciones. Más detalles en [SECURITY.md](SECURITY.md).
+lrclib.net si buscas una letra y a GitHub para buscar versiones nuevas, que se puede apagar. Más detalles en [SECURITY.md](SECURITY.md).
 
 ## Instalar
 - **Android 8 o superior:** descarga el `.apk` de [Releases](../../releases/latest), ábrelo y permite la instalación.
 - **Windows 10 u 11:** descarga `Eco-Setup`. Windows avisará de «editor desconocido» porque el instalador no lleva una firma de
   pago: *Más información → Ejecutar de todas formas*.
 
-Para actualizar, instala la versión nueva encima.
+Desde la 1.5, Eco se actualiza solo: comprueba la firma de cada versión nueva y la instala al cerrarse (Windows) o cuando no lo usas
+(Android). Se apaga en *Ajustes*. Para llegar a la 1.5 desde una anterior, instálala encima.
 
 ## Uso responsable
 Eco es una herramienta para uso personal. No incluye, aloja ni distribuye música ni vídeos. No está afiliado a TikTok ni cuenta con

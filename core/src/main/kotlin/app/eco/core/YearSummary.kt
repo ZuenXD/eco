@@ -6,7 +6,7 @@ import java.time.ZoneId
 /** A sound in the summary: how long it was heard, and about how many times that is. */
 data class HeardSound(val track: Track, val ms: Long) {
     val minutes get() = ms / 60_000
-    val times get() = (ms.toDouble() / track.durationMs.coerceAtLeast(1_000)).toInt().coerceAtLeast(1)
+    val times get() = (ms.toDouble() / track.playedMs.coerceAtLeast(1_000)).toInt().coerceAtLeast(1)
 }
 
 /** A year at a glance. Sounds that were deleted count for [minutes], but cannot be shown among the [top] ones. */

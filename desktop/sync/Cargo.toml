@@ -1,6 +1,6 @@
 [package]
 name = "eco-sync"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2021"
 
 [dependencies]
@@ -12,3 +12,4 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier", "cookies", "gzip"] }
 url = "2"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }

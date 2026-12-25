@@ -31,6 +31,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.Player
 import app.eco.PlayerConnection
 import app.eco.core.Track
+import app.eco.core.waveBetween
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import app.eco.core.t
@@ -67,7 +68,7 @@ fun MiniPlayer(ui: EcoUi, track: Track, onOpen: () -> Unit) {
                 Icon(if (ui.player.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (ui.player.isPlaying) t("Pausar") else t("Reproducir"), Modifier.size(32.dp))
             }
         }
-        val total = track.durationMs.coerceAtLeast(1)
+        val total = track.playedMs.coerceAtLeast(1)
         // Reads the position while drawing, so progress repaints this line and nothing else.
         Canvas(Modifier.fillMaxWidth().height(2.dp)) {
             drawRect(Paper.copy(alpha = 0.2f))
@@ -107,6 +108,7 @@ fun NowPlaying(ui: EcoUi, track: Track, onClose: () -> Unit) {
             }
             SeekBar(ui, track)
             Controls(ui.player)
+            PlayerTools(ui, track)
             LyricsCard(ui, track, tint)
         }
     }
@@ -116,12 +118,16 @@ fun NowPlaying(ui: EcoUi, track: Track, onClose: () -> Unit) {
 private fun SeekBar(ui: EcoUi, track: Track) {
     val player = ui.player
     val position = rememberPosition(player)
-    val total = (player.duration.takeIf { it > 0 } ?: track.durationMs).coerceAtLeast(1)
-    val wave by produceState<ByteArray?>(null, track.id) { value = null; value = ui.wave(track) }
+    val total = (player.duration.takeIf { it > 0 } ?: track.playedMs).coerceAtLeast(1)
+    val wave by produceState<ByteArray?>(null, track.id, track.adjust) {
+        value = null
+        val a = track.adjust; val length = track.durationMs.coerceAtLeast(1).toFloat()
+        value = ui.wave(track).let { if (a == null || !a.trimmed) it else waveBetween(it, a.startMs / length, (a.endMs ?: track.durationMs) / length) }
+    }
     var dragging by remember(track.id) { mutableStateOf<Float?>(null) }
     // Glides between the four readings a second instead of jumping.
     val smooth = remember(track.id) { Animatable(0f) }
-    LaunchedEffect(track.id) { snapshotFlow { position.longValue.toFloat() / total }.collect { to -> if (abs(to - smooth.value) > 0.05f || to < smooth.value) smooth.snapTo(to) else smooth.animateTo(to, tween(250, easing = LinearEasing)) } }
+    LaunchedEffect(track.id, total) { snapshotFlow { position.longValue.toFloat() / total }.collect { to -> if (abs(to - smooth.value) > 0.05f || to < smooth.value) smooth.snapTo(to) else smooth.animateTo(to, tween(250, easing = LinearEasing)) } }
     Column(Modifier.padding(horizontal = 24.dp, vertical = 14.dp)) {
         Waveform(wave, { dragging ?: smooth.value }, { dragging = it }, { player.seek((it * total).toLong()); dragging = null })
         Row(Modifier.padding(top = 6.dp)) {
