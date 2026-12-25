@@ -45,24 +45,32 @@ jobs:
         with: { name: copias, path: copias }
       - name: Encender el móvil
         run: |
+          # Where one tool leaves the phone it makes and the other looks for it are not the same unless told.
+          export ANDROID_AVD_HOME=$RUNNER_TEMP/avd PATH=$ANDROID_HOME/platform-tools:$PATH
+          mkdir -p $ANDROID_AVD_HOME
+          echo $ANDROID_HOME/platform-tools >> $GITHUB_PATH
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           image="system-images;android-${{ matrix.api }};google_apis;x86_64"
           tools=$ANDROID_HOME/cmdline-tools/latest/bin
           yes | $tools/sdkmanager --install emulator platform-tools "$image" > /dev/null
           echo no | $tools/avdmanager create avd -n movil -k "$image" -d pixel_5
-          nohup $ANDROID_HOME/emulator/emulator -avd movil -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 3072 > emulador.log 2>&1 &
-          adb=$ANDROID_HOME/platform-tools/adb
-          timeout 420 $adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
-          $adb shell 'settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; input keyevent 82'
-          echo $ANDROID_HOME/platform-tools >> $GITHUB_PATH
+          nohup $ANDROID_HOME/emulator/emulator -avd movil -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 3072 > emulador.log 2>&1 &
+          for i in $(seq 100); do
+            kill -0 $! || { cat emulador.log; exit 1; }
+            [ "$(timeout 10 $ANDROID_HOME/platform-tools/adb shell getprop sys.boot_completed 2> /dev/null)" = 1 ] && break
+            [ $i = 100 ] && { tail -50 emulador.log; exit 1; }
+            sleep 3
+          done
+          adb shell 'settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; input keyevent 82'
       - name: Cómo suena
+        id: suena
         run: |
           adb install -t copias/actual.apk && adb install -t copias/prueba.apk
           adb shell am instrument -w -e class app.eco.PlayingTest app.eco.sonidos.test/androidx.test.runner.AndroidJUnitRunner | tee suena.txt
           grep -q '^OK (' suena.txt
       - name: Cómo se actualiza
-        if: always()
+        if: success() || steps.suena.conclusion == 'failure'
         run: python3 tools/probar-actualizacion.py copias/actual.apk copias/nueva.apk copias/otro.apk
       - name: Diagnóstico
         if: failure()
