@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,6 +21,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,7 +31,9 @@ import androidx.compose.ui.unit.sp
 import app.eco.core.YearSummary
 import app.eco.core.t
 import app.eco.core.tn
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** The year in four cards that pass like stories: tap the right side for the next, the left for the one before. */
 @Composable
@@ -90,6 +94,12 @@ fun YearStory(ui: EcoUi, summary: YearSummary, firstPage: Int = 0, onClose: () -
                 val full by animateFloatAsState(if (i <= pager.currentPage) 1f else 0.3f, label = "page")
                 Box(Modifier.weight(1f).padding(end = 6.dp).height(3.dp).clip(CircleShape).background(Paper.copy(alpha = full)))
             }
+            val context = LocalContext.current
+            var drawing by remember { mutableStateOf(false) }
+            IconButton({
+                drawing = true
+                scope.launch { try { ui.share(withContext(Dispatchers.IO) { saveYearPicture(context, ui, summary) }, t("Compartir mi resumen")) } finally { drawing = false } }
+            }, enabled = !drawing) { Icon(Icons.Rounded.Share, t("Compartir mi resumen"), tint = Paper) }
             IconButton(onClose) { Icon(Icons.Rounded.Close, t("Cerrar"), tint = Paper) }
         }
     }

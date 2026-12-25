@@ -1,11 +1,12 @@
 name: Instalador en Windows
-# Builds the installer, installs it on a real Windows and checks that Eco opens and plays.
+# Builds the installer, installs it on a real Windows and checks that Eco opens, plays and updates itself.
+# The key that signs what is published is not here: the update is tried with another one made on the spot.
 on:
   push:
     branches: [main]
     paths: ["desktop/**", "i18n/**", "gradle.properties", ".github/workflows/instalador.yml"]
   pull_request:
-    paths: ["desktop/**", "i18n/**"]
+    paths: ["desktop/**", "i18n/**", "gradle.properties", ".github/workflows/instalador.yml"]
   workflow_dispatch:
 permissions: { contents: read }
 jobs:
@@ -17,10 +18,53 @@ jobs:
       - run: |
           rustup target add x86_64-pc-windows-gnu
           cargo build --release -p eco --target x86_64-pc-windows-gnu
-          makensis -V2 -DBIN=$PWD/target/x86_64-pc-windows-gnu/release -DOUT=$PWD/Eco-Setup.exe installer/eco.nsi
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' app/Cargo.toml)
+          makensis -V2 -DVERSION=$version -DBIN=$PWD/target/x86_64-pc-windows-gnu/release -DOUT=$PWD/Eco-Setup.exe installer/eco.nsi
         working-directory: desktop
       - uses: actions/upload-artifact@v4
         with: { name: instalador, path: desktop/Eco-Setup.exe, if-no-files-found: error }
+  crear-actualizacion:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq mingw-w64 nsis
+      - run: |
+          rustup target add x86_64-pc-windows-gnu
+          cargo run -q -p eco-sync --example firmar -- nueva $RUNNER_TEMP/prueba.key > $RUNNER_TEMP/publica
+          export ECO_TEST_KEY=$(sed 's/^eco.windowsKey=//' $RUNNER_TEMP/publica) ECO_TEST_SITE=http://127.0.0.1:8099
+          mkdir actualizacion
+          bin=$PWD/target/x86_64-pc-windows-gnu/release
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' app/Cargo.toml)
+          cargo build --release -p eco --target x86_64-pc-windows-gnu
+          makensis -V2 -DVERSION=$version -DBIN=$bin -DOUT=$PWD/actualizacion/vieja.exe installer/eco.nsi
+          sed -i 's/^version = ".*"/version = "99.0.0"/' app/Cargo.toml
+          cargo build --release -p eco --target x86_64-pc-windows-gnu
+          makensis -V2 -DVERSION=99.0.0 -DBIN=$bin -DOUT=$PWD/sin-firma.exe installer/eco.nsi
+          cargo run -q -p eco-sync --example firmar -- $RUNNER_TEMP/prueba.key 99.0.0 sin-firma.exe actualizacion/nueva.exe
+        working-directory: desktop
+      - uses: actions/upload-artifact@v4
+        with: { name: actualizacion, path: desktop/actualizacion, if-no-files-found: error }
+  actualizar:
+    needs: crear-actualizacion
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: actualizacion }
+      - name: Instalar encima de la 1.4 publicada
+        run: |
+          Invoke-WebRequest https://github.com/ZuenXD/eco/releases/download/v1.4/Eco-Windows-1.4.zip -OutFile 1.4.zip
+          Expand-Archive 1.4.zip 1.4
+          foreach ($setup in '.\1.4\Eco-Setup-1.4.exe', '.\vieja.exe') {
+            $p = Start-Process -Wait -PassThru $setup -ArgumentList '/S'
+            if ($p.ExitCode) { exit $p.ExitCode }
+          }
+          Get-ChildItem "$env:LOCALAPPDATA\Programs\Eco"
+          if (Test-Path "$env:LOCALAPPDATA\Programs\Eco\Eco.exe") { throw 'El programa con el nombre anterior sigue ahí' }
+          $to = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:USERPROFILE\Desktop\Eco.lnk").TargetPath
+          if ($to -notlike '*\EcoSonidos.exe') { throw "El acceso directo lleva a $to" }
+      - run: node desktop/test/actualizar.mjs "$env:LOCALAPPDATA\Programs\Eco\EcoSonidos.exe" nueva.exe 99.0.0
   probar:
     needs: crear
     runs-on: windows-latest
@@ -41,16 +85,16 @@ jobs:
           # The runner is an administrator, and there WebView2 only takes these options from the registry.
           $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
           New-Item -Force $key | Out-Null
-          Set-ItemProperty $key -Name 'Eco.exe' -Value '--remote-debugging-port=9222 --autoplay-policy=no-user-gesture-required'
+          Set-ItemProperty $key -Name 'EcoSonidos.exe' -Value '--remote-debugging-port=9222 --autoplay-policy=no-user-gesture-required'
           npm install --no-save --prefix desktop/test playwright-core@1
-          node desktop/test/windows.mjs "$env:LOCALAPPDATA\Programs\Eco\Eco.exe" app/src/androidTest/assets pictures
+          node desktop/test/windows.mjs "$env:LOCALAPPDATA\Programs\Eco\EcoSonidos.exe" app/src/androidTest/assets pictures
       - name: Diagnóstico
         if: failure()
         run: |
           mkdir -Force pictures | Out-Null
           $keys = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
           "WebView2: " + ($keys | ForEach-Object { (Get-ItemProperty $_ -ErrorAction SilentlyContinue).pv })
-          $eco = Start-Process -PassThru "$env:LOCALAPPDATA\Programs\Eco\Eco.exe"
+          $eco = Start-Process -PassThru "$env:LOCALAPPDATA\Programs\Eco\EcoSonidos.exe"
           Start-Sleep 12
           "Eco terminado: $($eco.HasExited) código: $($eco.ExitCode) ventana: '$($eco.MainWindowTitle)'"
           Get-CimInstance Win32_Process -Filter "name='msedgewebview2.exe'" | Select-Object -First 1 -ExpandProperty CommandLine

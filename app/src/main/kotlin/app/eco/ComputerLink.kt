@@ -12,6 +12,7 @@ import app.eco.core.Library
 import app.eco.core.Listening
 import app.eco.core.sync.Computer
 import app.eco.core.sync.Pairing
+import app.eco.core.sync.PlayerAsk
 import app.eco.core.sync.SYNC_PORT
 import app.eco.core.sync.SyncData
 import app.eco.core.sync.SyncEvent
@@ -24,6 +25,7 @@ import java.net.ServerSocket
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.util.Date
+import java.util.concurrent.Executors
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.security.auth.x500.X500Principal
@@ -63,8 +65,11 @@ fun homeAddress(): InetAddress? = runCatching {
         .flatMap { it.inetAddresses.toList() }.firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
 }.getOrNull()
 
-/** Lets the computer in, only between [start] and [stop]. */
-class ComputerLink(private val repo: Repository, private val repeated: () -> Map<String, String>) {
+/**
+ * Lets the computer in. New ones, only between [start] and [stop], with a code. Those that were already paired are trusted: they
+ * are let in, without any code, whenever Eco is on screen or playing.
+ */
+class ComputerLink(private val repo: Repository, private val handoff: Handoff? = null, private val repeated: () -> Map<String, String>) {
     sealed interface State {
         data object Off : State
         data object NoWifi : State
@@ -74,27 +79,47 @@ class ComputerLink(private val repo: Repository, private val repeated: () -> Map
 
     var state by mutableStateOf<State>(State.Off); private set
     private val main = Handler(Looper.getMainLooper())
+    private val opener = Executors.newSingleThreadExecutor()
     private var server: SyncServer? = null
     private var address: InetAddress? = null
+    private var inviting = false
+    private var find: () -> InetAddress? = ::homeAddress
+
+    /** Eco is on screen or playing. */
+    var inUse = false
+        set(value) { if (field != value) { field = value; follow() } }
 
     /** Also called now and then while open, to follow a change of wifi. */
-    fun start(find: () -> InetAddress? = ::homeAddress) {
+    fun start(find: () -> InetAddress? = ::homeAddress) { this.find = find; inviting = true; follow() }
+
+    fun stop() { inviting = false; find = ::homeAddress; follow() }
+
+    private val again = Runnable { follow() }
+
+    private fun follow() {
+        main.removeCallbacks(again)
+        if (!inviting && !(inUse && repo.computers.value.isNotEmpty())) { close(); state = State.Off; return }
+        if (inUse) main.postDelayed(again, 10_000)
         val now = find()
-        if (server != null && now == address) return
+        val before = state
+        if (now != null && now == address && before is State.On) {
+            server?.inviting = inviting
+            return
+        }
         close()
-        address = now
         if (now == null) { state = State.NoWifi; return }
-        state = try {
-            val (socket, fingerprint) = PhoneIdentity.open(now, SYNC_PORT)
-            State.On("", now.hostAddress.orEmpty(), t("Esperando al ordenador…")).also {
-                server = SyncServer(socket, fingerprint, data) { e -> main.post { show(e) } }.apply { start() }
+        address = now
+        state = State.On("", now.hostAddress.orEmpty(), t("Esperando al ordenador…"))
+        // Android's key store takes its time.
+        opener.execute {
+            val opened = runCatching { PhoneIdentity.open(now, SYNC_PORT) }.getOrNull()
+            main.post {
+                if (address !== now) { runCatching { opened?.first?.close() }; return@post }
+                if (opened == null) { address = null; state = State.Failed; return@post }
+                server = SyncServer(opened.first, opened.second, data, inviting) { e -> main.post { show(e) } }.apply { start() }
             }
-        } catch (e: Exception) {
-            State.Failed
         }
     }
-
-    fun stop() { close(); state = State.Off }
 
     fun forget(computer: Computer) = repo.updateComputers { list -> list.filter { it.id != computer.id } }
 
@@ -122,5 +147,6 @@ class ComputerLink(private val repo: Repository, private val repeated: () -> Map
         override fun saveComputer(computer: Computer) = repo.updateComputers { list -> list.filter { it.id != computer.id } + computer }
         override fun update(change: (Library) -> Library) = repo.update(change)
         override fun updateListening(change: (Listening) -> Listening) = repo.updateListening(change)
+        override fun player(computer: Computer, ask: PlayerAsk) = handoff?.answer(computer, ask) ?: super.player(computer, ask)
     }
 }

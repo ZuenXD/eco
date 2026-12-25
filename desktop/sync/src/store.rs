@@ -34,6 +34,10 @@ pub struct State {
     pub last_sync: u64,
     /// Sounds saved here that the phone does not have yet.
     pub local: BTreeSet<String>,
+    /// Eco updates itself unless told not to.
+    pub no_auto_update: bool,
+    /// Whether the linked phone understands `Operation::Adjust`.
+    pub phone_adjusts: bool,
 }
 
 pub struct Store {

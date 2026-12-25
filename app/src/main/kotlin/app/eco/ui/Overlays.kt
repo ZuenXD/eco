@@ -48,6 +48,9 @@ fun Overlays(ui: EcoUi, library: Library) {
             MenuLine(Icons.Rounded.Lightbulb, t("Tengo una idea")) { close(); ui.openPage(ui.updates.issue("sugerencia.yml")) }
             MenuLine(Icons.Rounded.BugReport, t("Algo no funciona")) { close(); ui.openPage(ui.updates.issue("fallo.yml")) }
         }
+        is Overlay.Adjust -> library.track(o.trackId)?.let { Sheet(close) { AdjustSheet(ui, it) } }
+        Overlay.Sleep -> Sheet(close) { SleepSheet(ui, close) }
+        Overlay.Devices -> Sheet(close) { DevicesSheet(ui, library, close) }
         is Overlay.TrackMenu -> library.track(o.trackId)?.let { TrackMenu(ui, it, o.playlistId, close) }
         is Overlay.PickPlaylist -> Sheet(close) {
             Text(t("Añadir a…"), Modifier.padding(start = 24.dp, bottom = 8.dp), style = MaterialTheme.typography.titleLarge)
@@ -82,7 +85,7 @@ fun Overlays(ui: EcoUi, library: Library) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Sheet(onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) = ModalBottomSheet(
+internal fun Sheet(onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) = ModalBottomSheet(
     onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Card,
 ) { Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp), content = content) }
 
@@ -102,6 +105,7 @@ private fun TrackMenu(ui: EcoUi, t: Track, playlistId: String?, close: () -> Uni
     }
     MenuLine(Icons.AutoMirrored.Rounded.PlaylistAdd, t("Añadir a una playlist")) { ui.overlay = Overlay.PickPlaylist(t.id) }
     MenuLine(Icons.AutoMirrored.Rounded.QueueMusic, t("Reproducir a continuación")) { ui.player.playNext(t); close() }
+    MenuLine(Icons.Rounded.Tune, t("Modificar el sonido")) { ui.overlay = Overlay.Adjust(t.id) }
     MenuLine(Icons.Rounded.Lyrics, if (t.lyrics == null) t("Buscar letra") else t("Cambiar letra")) { ui.overlay = Overlay.FindLyrics(t.id) }
     MenuLine(Icons.Rounded.Edit, t("Editar título y artista")) { ui.overlay = Overlay.RenameTrack(t.id) }
     if (playlistId != null) MenuLine(Icons.Rounded.RemoveCircleOutline, t("Quitar de esta playlist")) { ui.repo.update { it.removeFromPlaylist(playlistId, t.id) }; close() }

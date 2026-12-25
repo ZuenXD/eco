@@ -13,6 +13,7 @@ import java.io.IOException
 import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Problem with a message meant for the person using the app. */
 class SaveException(message: String, val suggestFile: Boolean = false) : Exception(message)
@@ -41,6 +42,9 @@ class Draft(
 
 class SoundSaver(private val context: Context, private val repo: Repository, private val repeats: RepeatFinder) {
     private val work = File(context.cacheDir, "work")
+
+    private val working = AtomicInteger()
+    val busy get() = working.get() > 0
 
     fun clearLeftovers() { work.deleteRecursively() }
 
@@ -146,6 +150,7 @@ class SoundSaver(private val context: Context, private val repo: Repository, pri
     }
 
     private suspend fun <T> guarded(block: suspend () -> T): T = withContext(Dispatchers.IO) {
+        working.incrementAndGet()
         try {
             block()
         } catch (e: CancellationException) {
@@ -162,6 +167,8 @@ class SoundSaver(private val context: Context, private val repo: Repository, pri
             throw SaveException(t("Ese archivo es demasiado grande."))
         } catch (e: Exception) {
             throw SaveException(t("No se ha podido abrir. Comprueba que sea un vídeo o un audio y que quede espacio en el móvil."))
+        } finally {
+            working.decrementAndGet()
         }
     }
 

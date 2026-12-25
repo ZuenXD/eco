@@ -6,12 +6,15 @@ const { listen } = window.__TAURI__.event;
 const $ = (id) => document.getElementById(id);
 const audio = $("audio");
 
-let view = { library: { tracks: [], playlists: [] }, originals: {}, waves: {}, listening: {}, sounds: {}, phone: null, lastSync: 0, pending: 0, local: [], music: "", version: "", repo: "" };
+let view = { library: { tracks: [], playlists: [] }, originals: {}, waves: {}, listening: {}, sounds: {}, phone: null, lastSync: 0, pending: 0, local: [], music: "", version: "", autoUpdate: true, update: { state: "idle" } };
 let place = { name: "home" };
 let query = "";
 let busy = null; // text while the phone is being contacted
 let queue = [], order = [], at = -1;
 let shuffle = false, repeat = "off", dragging = false;
+let sleep = null; // null, "end" of the sound, or the moment when it stops
+let phone = { here: false, now: null }; // whether its Eco answers, and what it plays
+let moving = false; // the music is on its way from one device to the other
 
 // ---- small helpers
 
@@ -35,6 +38,7 @@ function icon(name) {
   return svg;
 }
 const button = (name, label, click, cls = "icon") => el("button", { className: cls, "aria-label": label, title: label, on: { click } }, icon(name));
+const FADE = 15000; // the last moments before stopping, quieter and quieter
 const time = (ms) => { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
 
 // Texts are written in Spanish and looked up in the same files as the phone's (i18n/strings).
@@ -52,7 +56,7 @@ const number = (n) => n.toLocaleString(language, { useGrouping: "always" });
 const count = (n) => tn("{0} sonido", "{0} sonidos", n);
 const minutes = (ms) => tn("{0} minuto", "{0} minutos", Math.floor((ms || 0) / 60000));
 const times = (n) => tn("{0} vez", "unas {0} veces", n);
-const heardFor = (h) => (h.ms < 60000 ? "" : minutes(h.ms) + " · ") + times(Math.max(1, Math.floor(h.ms / Math.max(1000, h.track.durationMs))));
+const heardFor = (h) => (h.ms < 60000 ? "" : minutes(h.ms) + " · ") + times(Math.max(1, Math.floor(h.ms / Math.max(1000, playedMs(h.track)))));
 const notArtists = () => ["TikTok", "Desde tu móvil", t("Desde tu móvil"), "Desde tu ordenador", t("Desde tu ordenador")];
 const plain = (s) => s.normalize("NFD").replace(/\p{Mn}+/gu, "").toLowerCase();
 const track = (id) => view.library.tracks.find((song) => song.id === id);
@@ -107,6 +111,8 @@ async function tint(song) {
 async function load() {
   view = await invoke("view");
   queue = queue.filter((id) => track(id) || id === current());
+  // Changed here or on the phone while it plays: it goes on from the same place.
+  if (audio.src && track(current()) && playingAs !== shape(track(current()))) start(audio.duration ? audio.currentTime / audio.duration : 0, !audio.paused);
   draw();
 }
 
@@ -163,14 +169,39 @@ function arrange(first) {
   order = first === undefined ? rest : [first, ...rest];
   at = 0;
 }
-function start() {
+const shape = (song) => song.id + (isAsSaved(song.adjust) ? "" : JSON.stringify(song.adjust));
+/** The last sounds that were made, so that going back to one or repeating it is immediate. */
+const made = new Map();
+async function source(song) {
+  const key = shape(song);
+  if (!made.has(key)) {
+    const bytes = await (await fetch(fileUrl(song.audioFile))).arrayBuffer();
+    made.set(key, URL.createObjectURL(await adjusted(bytes, song.adjust)));
+    for (const [old, url] of made) { if (made.size <= 4) break; if (old !== playingAs) { URL.revokeObjectURL(url); made.delete(old); } }
+  }
+  return made.get(key);
+}
+let starting = 0, playingAs = "";
+/** `from` is the part of the sound already played, from 0 to 1. */
+async function start(from = 0, wanted = true) {
   const song = track(current());
   if (!song) return;
+  const mine = ++starting;
   // What was heard so far belongs to the sound before this one.
   report();
   playingId = song.id;
-  audio.src = fileUrl(song.audioFile);
-  audio.play().catch(() => {});
+  playingAs = shape(song);
+  let place = fileUrl(song.audioFile);
+  if (!isAsSaved(song.adjust)) {
+    if (!from) audio.pause();
+    // One that cannot be changed is at least heard as it was saved.
+    place = await source(song).catch(() => place);
+    if (mine !== starting) return;
+    if (track(song.id) && playingAs !== shape(track(song.id))) return start(from, wanted);
+  }
+  audio.src = place;
+  if (from) audio.currentTime = (from * playedMs(song)) / 1000;
+  if (wanted) audio.play().catch(() => {});
   if ("mediaSession" in navigator)
     navigator.mediaSession.metadata = new MediaMetadata({ title: song.title, artist: song.artist, album: "Eco", artwork: song.coverFile ? [{ src: fileUrl(song.coverFile), sizes: "640x640", type: "image/jpeg" }] : [] });
   draw();
@@ -189,7 +220,7 @@ function step(by, wanted = true) {
 }
 function toggle() { if (audio.src) { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); } }
 
-audio.addEventListener("ended", () => { if (repeat === "one") { audio.currentTime = 0; audio.play(); } else step(1, false); });
+audio.addEventListener("ended", () => { if (sleep === "end") { setSleep(null); drawPlayer(); return; } if (repeat === "one") { audio.currentTime = 0; audio.play(); } else step(1, false); });
 audio.addEventListener("error", () => { if (audio.src && current()) { audio.pause(); drawPlayer(); toast(t("No se ha podido reproducir este sonido.")); } });
 for (const e of ["play", "pause"]) audio.addEventListener(e, () => { drawPlayer(); markPlaying(); drawWave(); });
 audio.addEventListener("timeupdate", drawTime);
@@ -252,8 +283,9 @@ function drawSide() {
     repeatedTracks().length > 0 && row("repeated", t("Audios repetidos"), repeatedTracks().length, cover(null, "copy", "tile")),
     ...view.library.playlists.slice().reverse().map((p) => { const song = tracksOf(p); return row(p.id, p.name, song.length, cover(song[0])); }),
     el("button", { className: "nav", on: { click: () => askName(t("Nueva playlist"), "", t("Crear"), (name) => edit({ type: "createPlaylist", id: crypto.randomUUID(), name })) } }, icon("plus"), el("span", { text: t("Crear playlist") })),
+    phone.now?.playing && audio.paused && el("div", { className: "elsewhere" }, icon("devices"), el("div", { className: "text" }, el("span", { className: "cut", text: t("Suena en {0}", view.phone) }), el("b", { className: "cut", text: track(phone.now.sound)?.title || "" })), el("button", { className: "plain", disabled: moving, text: t("Traer aquí"), on: { click: bringHere } })),
     el("div", { className: "phone" },
-      el("div", { className: "text" }, el("b", { className: "cut", text: view.phone || t("Móvil sin conectar") }), el("span", { className: "muted", text: busy || (view.phone ? ago() : "") })),
+      el("div", { className: "text" }, el("b", { className: "cut", text: view.phone || t("Móvil sin conectar") }), el("span", { className: "muted", text: busy || (!view.phone ? "" : phone.here ? t("Conectado") : ago()) })),
       view.phone ? button("sync", t("Sincronizar con el móvil"), () => syncNow(true)) : null,
       null)].filter(Boolean));
 }
@@ -280,7 +312,7 @@ function rows(tracks, from) {
   return tracks.map((song) => el("div", { className: "row", "data-id": song.id, on: { contextmenu: (e) => { e.preventDefault(); trackMenu(e, song, from); }, click: (e) => { if (!e.target.closest("button")) play(ids, song.id); } } },
     cover(song),
     el("button", { className: "open", on: { click: () => play(ids, song.id) } }, el("b", { className: "cut", text: song.title }), el("span", { className: "artist cut", text: song.artist }), repeatNote(song.id) && el("span", { className: "repeated cut", text: repeatNote(song.id) })),
-    heart(song), el("time", { text: time(song.durationMs) }), button("more", t("Opciones de {0}", song.title), (e) => trackMenu(e, song, from))));
+    heart(song), el("time", { text: time(playedMs(song)) }), button("more", t("Opciones de {0}", song.title), (e) => trackMenu(e, song, from))));
 }
 function heart(song) {
   return button(song.favorite ? "heart" : "heart-line", song.favorite ? t("Quitar de favoritos") : t("Añadir a favoritos"), () => edit({ type: "favorite", trackId: song.id, value: !song.favorite }), "icon" + (song.favorite ? " on" : ""));
@@ -319,7 +351,7 @@ function listPage() {
   const [name, tracks, symbol] = special || [p.name, tracksOf(p), "wave"];
   const ids = tracks.map((song) => song.id), here = !audio.paused && ids.includes(current());
   const head = el("div", { className: "head" }, special ? cover(null, symbol, "tile") : cover(tracks[0]),
-    el("div", {}, el("h1", { text: name }), el("p", { className: "muted", text: count(tracks.length) + " · " + time(tracks.reduce((n, song) => n + song.durationMs, 0)) })));
+    el("div", {}, el("h1", { text: name }), el("p", { className: "muted", text: count(tracks.length) + " · " + time(tracks.reduce((n, song) => n + playedMs(song), 0)) })));
   if (!special) tint(tracks[0]).then((c) => head.style.setProperty("--tint", c));
   setTimeout(markPlaying);
   return [head,
@@ -364,38 +396,35 @@ function timePage() {
         s.artist && el("div", {}, el("p", { text: t("Tu artista del año") }), el("strong", { className: "cut", text: s.artist[0] }), el("span", { text: minutes(s.artist[1]) })),
         el("div", {}, el("p", { text: tn("Has guardado {0} sonido este año.", "Has guardado {0} sonidos este año.", s.saved) }))))
       : el("p", { className: "muted", style: "margin-top:18px", text: t("Aquí saldrán tus sonidos más escuchados en cuanto pongas alguno.") }),
+    s.top.length > 0 && el("button", { className: "primary", style: "margin-top:26px", text: t("Guardar como imagen"), on: { click: async (e) => { e.target.disabled = true; await saveYearPicture(year, s); e.target.disabled = false; } } }),
     others.length > 0 && el("div", { className: "years" }, ...others.map((y) => el("button", { on: { click: () => go({ name: "time", year: y === now ? undefined : y }) } }, el("b", { text: y }), el("span", { text: minutes(view.listening[y]) })))),
     view.phone && el("p", { className: "muted", style: "margin-top:28px", text: t("Suma lo que escuchas en el móvil y en este ordenador.") }));
   if (s.top.length) tint(s.top[0].track).then((c) => box.style.setProperty("--tint", c));
   return box;
 }
 
-let update = null; // null, "checking", "latest", "failed" or the release found
-async function checkUpdates() {
-  update = "checking"; drawPage();
-  try {
-    const answer = await fetch(`https://api.github.com/repos/${view.repo}/releases/latest`, { headers: { Accept: "application/vnd.github+json" }, cache: "no-store" });
-    const release = await answer.json(), version = /^v?(\d{1,4}(?:\.\d{1,4}){0,3})$/.exec(release.tag_name || "")?.[1];
-    if (!answer.ok || !version) throw 0;
-    const newer = version.localeCompare(view.version.replace(/\.0$/, ""), "en", { numeric: true }) > 0 && version !== view.version;
-    update = newer ? { version, notes: String(release.body || "").slice(0, 2000) } : "latest";
-  } catch { update = "failed"; }
-  if (place.name === "settings") drawPage();
-}
+listen("update", ({ payload }) => { view.update = payload; if (place.name === "settings") drawPage(); });
 
 function settingsPage() {
   const version = view.version.replace(/\.0$/, "");
   const chosen = localStorage.getItem("language");
   const pick = el("select", { className: "field", "aria-label": t("Idioma"), on: { change: async (e) => { if (e.target.value) localStorage.setItem("language", e.target.value); else localStorage.removeItem("language"); await useLanguage(); paintLabels(); draw(); } } },
     el("option", { value: "", text: t("Automático (el del ordenador)"), selected: !languages[chosen] }), ...Object.entries(languages).map(([code, name]) => el("option", { value: code, textContent: name, selected: chosen === code })));
-  const state = update === "checking" ? t("Buscando…") : update === "latest" ? t("Ya tienes la última versión, la {0}", version) : update === "failed" ? t("No se ha podido comprobar. Inténtalo más tarde.") : update ? t("Hay una versión nueva: {0}", update.version) : t("Tienes la versión {0}", version);
+  const u = view.update, busyNow = u.state === "checking" || u.state === "downloading";
+  const state = {
+    idle: () => t("Tienes la versión {0}", version), checking: () => t("Buscando…"), latest: () => t("Ya tienes la última versión, la {0}", version), failed: () => t("No se ha podido comprobar. Inténtalo más tarde."),
+    found: () => t("Hay una versión nueva: {0}", u.version), downloading: () => t("Descargando la versión {0}…", u.version), cut: () => t("No se ha podido descargar. Inténtalo más tarde."),
+    refused: () => t("La versión nueva no lleva la firma de Eco, así que no se ha instalado."), ready: () => t("La versión {0} está lista. Se instalará sola al cerrar Eco.", u.version),
+  }[u.state]();
+  const auto = el("input", { type: "checkbox", role: "switch", checked: view.autoUpdate, on: { change: async () => { view.autoUpdate = auto.checked; try { await invoke("set_auto_update", { on: auto.checked }); } catch (e) { toast(t(String(e))); } } } });
   const open = (path) => invoke("open_page", { path }).catch((e) => toast(t(String(e))));
   return el("div", { className: "pad settings" }, el("h1", { text: t("Ajustes") }),
     el("section", {}, el("h2", { text: t("Idioma") }), pick),
-    el("section", {}, el("h2", { text: t("Tu móvil") }), el("p", { className: "muted", text: view.phone ? t("Conectado con {0}", view.phone) : t("Móvil sin conectar") }), el("button", { className: "plain", text: view.phone ? t("Escribir un código nuevo") : t("Conectar mi móvil"), on: { click: () => go({ name: "link" }) } })),
+    el("section", {}, el("h2", { text: t("Tu móvil") }), el("p", { className: "muted", text: view.phone ? t("{0} es de confianza: abre Eco en él y se conectan solos, sin código.", view.phone) : t("Móvil sin conectar") }), el("button", { className: "plain", text: view.phone ? t("Conectar otro móvil") : t("Conectar mi móvil"), on: { click: () => go({ name: "link" }) } })),
     el("section", {}, el("h2", { text: t("Actualizaciones") }), el("p", { className: "muted", role: "status", text: state }),
-      update?.version && el("p", { className: "notes", textContent: update.notes }),
-      update?.version ? el("button", { className: "primary", text: t("Ver y descargar"), on: { click: () => open("releases/tag/v" + update.version) } }) : el("button", { className: "plain", disabled: update === "checking", text: t("Buscar actualizaciones"), on: { click: checkUpdates } })),
+      u.state === "found" && u.notes && el("p", { className: "notes", textContent: u.notes }),
+      u.state === "ready" ? null : u.state === "found" ? el("button", { className: "primary", text: t("Descargar"), on: { click: () => invoke("get_update") } }) : el("button", { className: "plain", disabled: busyNow, text: t("Buscar actualizaciones"), on: { click: () => invoke("look_for_update") } }),
+      el("label", { className: "switch" }, auto, el("span", {}, el("b", { text: t("Actualizar Eco automáticamente") }), el("span", { className: "muted", text: t("Busca versiones nuevas en GitHub, comprueba su firma y las instala al cerrar Eco.") })))),
     el("section", {}, el("h2", { text: t("Sugerencias") }), el("p", { className: "muted", text: t("Se abrirá la página de Eco en GitHub, donde hace falta una cuenta gratuita. Lo que escribas allí será público.") }),
       el("button", { className: "plain", text: t("Tengo una idea"), on: { click: () => open("issues/new?template=sugerencia.yml") } }), el("button", { className: "plain", text: t("Algo no funciona"), on: { click: () => open("issues/new?template=fallo.yml") } })));
 }
@@ -646,11 +675,14 @@ function drawPlayer() {
   $("b-repeat").classList.toggle("on", repeat !== "off");
   $("b-repeat").setAttribute("aria-label", { off: t("Sin repetir"), all: t("Repite la lista"), one: t("Repite este sonido") }[repeat]);
   $("b-repeat").querySelector("i").hidden = repeat !== "one";
+  audio.loop = repeat === "one" && sleep !== "end";
+  $("b-adjust").classList.toggle("on", !isAsSaved(song.adjust));
+  drawSleep();
   document.title = playing ? `${song.title} · Eco` : "Eco";
   drawTime();
 }
 function drawTime() {
-  const total = Number.isFinite(audio.duration) ? audio.duration : (track(current())?.durationMs || 0) / 1000;
+  const total = Number.isFinite(audio.duration) ? audio.duration : (track(current()) ? playedMs(track(current())) : 0) / 1000;
   const now = dragging ? ($("seek").value / 1000) * total : audio.currentTime;
   $("t-now").textContent = time(now * 1000);
   $("t-end").textContent = time(total * 1000);
@@ -658,8 +690,11 @@ function drawTime() {
   $("seek").style.setProperty("--at", $("seek").value / 10 + "%");
 }
 /** Picture of the sound with a bar where it is playing; click or drag to move. Drawn by the phone's analysis. */
+const heightsOf = (song) => [...atob(view.waves[song.id] || "")].map((c) => c.charCodeAt(0) / 255);
 function wave(song) {
-  const heights = [...atob(view.waves[song.id] || "")].map((c) => c.charCodeAt(0) / 255);
+  const whole = heightsOf(song), a = song.adjust, total = song.durationMs || 1;
+  const [first, last] = a ? [(a.startMs || 0) / total, (a.endMs ?? total) / total] : [0, 1];
+  const heights = whole.map((_, i) => whole[Math.min(whole.length - 1, Math.floor((first + ((last - first) * (i + 0.5)) / whole.length) * whole.length))]);
   if (!heights.length) return null;
   const canvas = el("canvas", { id: "wave", width: 624, height: 128, "aria-hidden": "true" });
   canvas.heights = heights;
@@ -704,11 +739,15 @@ $("b-play").onclick = toggle;
 $("b-next").onclick = () => step(1);
 $("b-previous").onclick = () => step(-1);
 $("b-shuffle").onclick = () => { shuffle = !shuffle; arrange(current()); drawPlayer(); };
+$("b-adjust").onclick = () => askAdjust(track(current()));
+$("b-sleep").onclick = sleepMenu;
+$("b-device").onclick = deviceMenu;
 $("b-repeat").onclick = () => { repeat = { off: "all", all: "one", one: "off" }[repeat]; drawPlayer(); };
 $("b-lyrics").onclick = $("now-cover").onclick = () => { $("lyrics").hidden = !$("lyrics").hidden; drawLyrics(); };
 $("seek").addEventListener("input", () => { dragging = true; drawTime(); });
 $("seek").addEventListener("change", () => { if (Number.isFinite(audio.duration)) audio.currentTime = ($("seek").value / 1000) * audio.duration; dragging = false; });
-const setVolume = () => { audio.volume = ($("volume").value / 100) ** 2; $("volume").style.setProperty("--at", $("volume").value + "%"); localStorage.setItem("volume", $("volume").value); };
+const sleepFade = () => (typeof sleep === "number" ? Math.min(1, Math.max(0, (sleep - Date.now()) / FADE)) : 1);
+const setVolume = () => { audio.volume = ($("volume").value / 100) ** 2 * sleepFade(); $("volume").style.setProperty("--at", $("volume").value + "%"); localStorage.setItem("volume", $("volume").value); };
 $("volume").value = localStorage.getItem("volume") ?? 100;
 $("volume").addEventListener("input", setVolume);
 setVolume();
@@ -742,6 +781,7 @@ function trackMenu(event, song, from) {
     [t("Reproducir a continuación"), () => { if (current() === undefined) play([song.id], song.id); else { order.splice(at + 1, 0, song.id); queue.push(song.id); toast(t("Sonará después.")); } }],
     [song.favorite ? t("Quitar de favoritos") : t("Añadir a favoritos"), () => edit({ type: "favorite", trackId: song.id, value: !song.favorite })],
     ...(from ? [[t("Quitar de esta playlist"), () => edit({ type: "removeFromPlaylist", playlistId: from.id, trackId: song.id })]] : []),
+    [t("Modificar el sonido"), () => askAdjust(song)],
     "-", others.length ? t("Añadir a") : t("Ya está en todas tus playlists"),
     ...others.map((p) => [p.name, () => edit({ type: "addToPlaylist", playlistId: p.id, trackId: song.id })]),
     ...(!view.phone || view.local.includes(song.id) ? ["-", [t("Editar título y artista"), () => askDetails(song)], [t("Eliminar"), () => ask(t("¿Eliminar «{0}»?", song.title), t("Se borrará de este ordenador."), t("Eliminar"), () => removeSound(song.id))]] : []),
@@ -776,10 +816,193 @@ function askName(title, value, confirm, then) {
   input.focus(); input.select();
 }
 
+// ---- changing how a sound is heard
+
+function slider(label, value, [min, max, step], said, change, done) {
+  const input = el("input", { type: "range", min, max, step, value, "aria-label": label, on: { input: () => { change(Number(input.value)); paint(); }, change: done } });
+  const paint = () => { input.style.setProperty("--at", ((input.value - min) / (max - min)) * 100 + "%"); input.setAttribute("aria-valuetext", said()); };
+  paint();
+  return input;
+}
+const decimal = (n, digits) => n.toLocaleString(language, { maximumFractionDigits: digits });
+
+function askAdjust(song) {
+  if (!song) return;
+  const id = song.id, total = song.durationMs, least = 500, d = $("ask");
+  let a = { ...asSaved(), ...song.adjust };
+  const end = () => a.endMs ?? total;
+  // Everything is heard at once, as soon as the control is let go.
+  const keep = (next = {}) => { a = { ...a, ...next }; paint(); edit({ type: "adjust", trackId: id, adjust: a }); };
+  const head = (name, value) => el("div", { className: "name" }, el("b", { text: name }), el("strong", { text: value }));
+  const ends = (left, right) => el("div", { className: "ends" }, el("span", { text: left }), el("span", { text: right }));
+  const toggleLine = (title, detail, on, change) => { const box = el("input", { type: "checkbox", role: "switch", checked: on, on: { change: () => change(box.checked) } }); return el("label", { className: "switch" }, box, el("span", {}, el("b", { text: title }), el("span", { className: "muted", text: detail }))); };
+  const range = (label, key, limits, say) => { const title = head(label, say()); return [title, slider(label, a[key], limits, say, (v) => { a[key] = v; title.lastChild.textContent = say(); }, () => keep())]; };
+
+  function trim() {
+    if (!(total > 2 * least)) return [];
+    const canvas = el("canvas", { width: 860, height: 120, "aria-hidden": "true" }), heights = heightsOf(song).length ? heightsOf(song) : Array(80).fill(0.4);
+    const title = head(t("Recortar"), ""), g = canvas.getContext("2d");
+    const at = (ms) => 10 + (ms / total) * 840;
+    const set = (from, to) => { a.startMs = Math.round(Math.min(Math.max(0, from), total - least)); const e = Math.round(Math.min(total, Math.max(a.startMs + least, to))); a.endMs = e < total ? e : null; show(); };
+    const fine = (name, value, move) => { const text = el("b"); text.read = value; return el("div", { className: "fine" }, el("button", { className: "icon", "aria-label": name + " −0,1 s", text: "−", on: { click: () => { move(-100); keep(); } } }), el("span", {}, el("small", { text: name }), text), el("button", { className: "icon", "aria-label": name + " +0,1 s", text: "+", on: { click: () => { move(100); keep(); } } })); };
+    const from = fine(t("Empieza"), () => a.startMs, (by) => set(Math.min(a.startMs + by, end() - least), end())), to = fine(t("Termina"), end, (by) => set(a.startMs, end() + by));
+    function show() {
+      title.lastChild.textContent = t("dura {0}", time((end() - a.startMs) / a.speed));
+      for (const f of [from, to]) { const b = f.querySelector("b"), ms = b.read(); b.textContent = time(ms) + "." + (Math.floor(ms / 100) % 10); }
+      g.clearRect(0, 0, 860, 120);
+      heights.forEach((v, i) => { const x = at(((i + 0.5) / heights.length) * total), h = Math.max(6, v * 96), inside = x >= at(a.startMs) && x <= at(end()); g.fillStyle = inside ? "#ff7a45" : "#f6f1ee38"; g.beginPath(); g.roundRect(x - 3, 60 - h / 2, 6, h, 3); g.fill(); });
+      g.fillStyle = "#f6f1ee";
+      for (const x of [at(a.startMs), at(end())]) { g.beginPath(); g.roundRect(x - 4, 0, 8, 120, 4); g.fill(); }
+    }
+    let held = null;
+    const where = (e) => { const b = canvas.getBoundingClientRect(); return (((e.clientX - b.left) / b.width) * 860 - 10) / 840 * total; };
+    const move = (e) => (held === "start" ? set(Math.min(where(e), end() - least), end()) : set(a.startMs, where(e)));
+    canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); held = Math.abs(where(e) - a.startMs) < Math.abs(where(e) - end()) ? "start" : "end"; move(e); });
+    canvas.addEventListener("pointermove", (e) => { if (held) move(e); });
+    canvas.addEventListener("pointerup", () => { if (held) { held = null; keep(); } });
+    show();
+    return [title, canvas, el("div", { className: "ends" }, from, to)];
+  }
+
+  function paint() {
+    const here = current() === id, focus = document.activeElement?.getAttribute?.("aria-label"), scroll = d.scrollTop;
+    const play_ = button(here && !audio.paused ? "pause" : "play", here && !audio.paused ? t("Pausar") : t("Reproducir"), () => { if (current() === id && audio.src) toggle(); else play([id], id); }, "play big");
+    d.replaceChildren(el("div", { className: "adjust" },
+      el("div", { className: "top" }, el("div", {}, el("h2", { text: t("Modificar el sonido") }), el("p", { className: "muted cut", text: song.title })), play_),
+      head(t("Velocidad"), decimal(a.speed, 2) + "×"),
+      el("div", { className: "chips" }, ...[[t("Slowed"), 0.85], [t("Normal"), 1], [t("Sped up"), 1.25]].map(([name, speed]) => el("button", { "aria-pressed": Math.abs(a.speed - speed) < 0.005, text: name, on: { click: () => keep({ speed }) } }))),
+      range(t("Velocidad"), "speed", [0.5, 2, 0.05], () => decimal(a.speed, 2) + "×")[1],
+      toggleLine(t("El tono cambia con la velocidad"), t("Más rápido suena más agudo y más lento, más grave."), a.tone == null, (on) => keep({ tone: on ? null : 0 })),
+      ...(a.tone == null ? [] : [...range(t("Tono"), "tone", [-12, 12, 1], () => (a.tone > 0 ? "+" : "") + a.tone), ends(t("Más grave"), t("Más agudo"))]),
+      ...range(t("Volumen de este sonido"), "volume", [0.1, 2, 0.05], () => Math.round(a.volume * 100) + " %"), ends(t("Más bajo"), t("Más alto")),
+      ...trim(),
+      toggleLine(t("Repetir en bucle"), t("Al acabar, este sonido vuelve a empezar."), current() === id && repeat === "one", (on) => { if (current() !== id) play([id], id); repeat = on ? "one" : "off"; drawPlayer(); }),
+      el("p", { className: "muted", text: t("El sonido original no se toca: puedes volver a él cuando quieras.") }),
+      el("div", { className: "end" }, el("button", { className: "plain", disabled: isAsSaved(a), text: t("Volver al original"), on: { click: () => keep(asSaved()) } }), el("button", { className: "primary", text: t("Listo"), on: { click: () => d.close() } }))));
+    d.scrollTop = scroll;
+    if (focus) [...d.querySelectorAll("[aria-label]")].find((x) => x.getAttribute("aria-label") === focus)?.focus();
+  }
+  const follow = () => { const b = d.querySelector(".play"); if (b) b.replaceChildren(icon(current() === id && !audio.paused ? "pause" : "play")); };
+  for (const e of ["play", "pause"]) audio.addEventListener(e, follow);
+  d.classList.add("wide");
+  d.addEventListener("close", () => { d.classList.remove("wide"); for (const e of ["play", "pause"]) audio.removeEventListener(e, follow); }, { once: true });
+  paint();
+  d.showModal();
+}
+
+// ---- stopping by itself
+
+function setSleep(next) { sleep = next; setVolume(); drawPlayer(); }
+function sleepMenu(event) {
+  openMenu(event, [t("Apagar la música sola"), ...[10, 20, 30, 45, 60].map((n) => [t("En {0} minutos", n), () => setSleep(Date.now() + n * 60000)]), [t("Al acabar este sonido"), () => setSleep("end")], ...(sleep ? ["-", [t("Quitar el temporizador"), () => setSleep(null)]] : [])]);
+}
+function drawSleep() {
+  const left = typeof sleep === "number" ? Math.max(1, Math.ceil((sleep - Date.now()) / 60000)) : null, badge = $("b-sleep").querySelector("i");
+  $("b-sleep").classList.toggle("on", sleep !== null);
+  badge.hidden = left === null; badge.textContent = left ?? "";
+  $("b-sleep").title = left ? t("Se parará en {0}.", left + " min") : sleep ? t("Se parará al acabar este sonido.") : t("Temporizador");
+}
+setInterval(() => {
+  if (typeof sleep !== "number") return;
+  if (Date.now() >= sleep) { audio.pause(); setSleep(null); return; }
+  if (sleep - Date.now() <= FADE) setVolume();
+  drawSleep();
+}, 250);
+
+// ---- listening on the phone or here (see PlayerAsk in Messages.kt)
+
+let say = {}, asking = false, rest = 0, tired;
+const nowPlaying = (full) => {
+  const song = track(current());
+  return song ? { sound: song.id, atMs: Math.round(audio.currentTime * 1000), playing: !audio.paused, repeat, shuffle, queue: full ? queue : [] } : null;
+};
+function begin(what) {
+  say = what; moving = true; rest = 0; clearTimeout(tired);
+  tired = setTimeout(() => { if (moving) { settle(); toast(t("El otro aparato no contesta. Comprueba que Eco esté abierto en los dos.")); } }, 6000);
+  drawSide(); tellPhone();
+}
+function settle() { moving = false; clearTimeout(tired); drawSide(); }
+const bringHere = () => begin({ give: true });
+const sendToPhone = () => begin({ play: nowPlaying(true) });
+
+function goOn(p) {
+  if (!track(p.sound)) return false;
+  queue = p.queue.filter(track); if (!queue.includes(p.sound)) queue = [p.sound];
+  shuffle = p.shuffle; repeat = ["off", "all", "one"].includes(p.repeat) ? p.repeat : "off";
+  arrange(p.sound);
+  start(Math.min(0.999, p.atMs / Math.max(1, playedMs(track(p.sound)))), p.playing);
+  return true;
+}
+
+async function tellPhone() {
+  if (asking || !view.phone || performance.now() < rest) return;
+  asking = true;
+  const extra = say, before = phone; let again = false;
+  say = {};
+  try {
+    const answer = await invoke("player", { ask: { now: nowPlaying(false), ...extra } });
+    phone = { here: true, now: answer.now };
+    if (answer.took === true) { audio.pause(); settle(); toast(t("Ahora suena en {0}", view.phone)); }
+    if (answer.took === false) { settle(); toast(t("El móvil no ha podido seguir. Comprueba que Eco esté abierto en él y que tenga ese sonido.")); }
+    if (answer.play) { say = { took: goOn(answer.play) }; if (say.took === false) toast(t("Ese sonido aún no está en el ordenador. Sincroniza y vuelve a intentarlo.")); settle(); again = true; }
+    else if (extra.give) { settle(); }
+    if (answer.give && nowPlaying(true)) { say = { play: nowPlaying(true) }; again = true; }
+  } catch (e) {
+    phone = { here: false, now: null };
+    // Sent again if it was cut while something was being moved; otherwise there is no hurry.
+    if (moving) say = extra; else rest = performance.now() + (e === "old" ? 60000 : 4000);
+  }
+  asking = false;
+  if (before.here !== phone.here || before.now?.sound !== phone.now?.sound || before.now?.playing !== phone.now?.playing) { drawSide(); drawPlayer(); if (phone.here && !before.here) quietSync(); }
+  if (again) tellPhone();
+}
+listen("tick", tellPhone);
+
+function deviceMenu(event) {
+  const there = phone.now?.playing && audio.paused;
+  openMenu(event, [t("¿Dónde quieres escucharlo?"), [(there ? "" : "● ") + t("Este ordenador"), () => { if (there) bringHere(); }],
+    ...(phone.here ? [[(there ? "● " : "") + view.phone, () => { if (!there) sendToPhone(); }]] : [view.phone ? t("Abre Eco en el móvil, con el mismo wifi, y saldrá aquí.") : t("Para escuchar en el móvil, primero conéctalo en Ajustes.")])]);
+}
+
+// ---- the year as a picture, the same as YearPicture.kt
+
+async function saveYearPicture(year, s) {
+  const width = 1080, height = 1920, left = 90, right = width - 90;
+  const c = el("canvas", { width, height }), g = c.getContext("2d"), back = g.createLinearGradient(0, 0, 0, 1500);
+  back.addColorStop(0, "#b4431c"); back.addColorStop(0.45, "#5b2438"); back.addColorStop(1, "#100e11");
+  g.fillStyle = back; g.fillRect(0, 0, width, height);
+  const write = (text, y, size, { color = "#f6f1ee", x = left, heavy = true, least = size } = {}) => {
+    const font = () => (g.font = `${heavy ? 900 : 600} ${size}px "Segoe UI Black","Segoe UI",system-ui,sans-serif`);
+    g.fillStyle = color; g.letterSpacing = heavy ? "-0.02em" : "0px"; font();
+    while (size > least && g.measureText(text).width > right - x) { size -= 2; font(); }
+    if (g.measureText(text).width > right - x) { while (text && g.measureText(text + "…").width > right - x) text = text.slice(0, -1); text += "…"; }
+    g.fillText(text, x, y);
+  };
+  write(t("Tu año en Eco"), 300, 50, { heavy: false });
+  write(String(year), 530, 270);
+  write(minutes(view.listening[year]), 640, 84, { color: "#ff7a45", least: 50 });
+  write(t("Lo más escuchado"), 790, 44, { color: "#f6f1eebf", heavy: false });
+  for (const [i, h] of s.top.entries()) {
+    const top = 830 + i * 138;
+    write(String(i + 1), top + 80, 58, { color: i ? "#f6f1ee" : "#ff7a45" });
+    g.save(); g.beginPath(); g.roundRect(left + 70, top, 114, 114, 18); g.clip(); g.fillStyle = "#2a262d"; g.fillRect(left + 70, top, 114, 114);
+    if (h.track.coverFile) try { const img = new Image(); img.crossOrigin = "anonymous"; img.src = fileUrl(h.track.coverFile); await img.decode(); g.drawImage(img, left + 70, top, 114, 114); } catch { /* without it */ }
+    g.restore();
+    write(h.track.title, top + 50, 44, { x: left + 214 });
+    write(heardFor(h), top + 98, 34, { x: left + 214, color: "#f6f1eeb3", heavy: false });
+  }
+  if (s.artist) write(t("Tu artista del año") + ": " + s.artist[0], 1590, 44, { heavy: false });
+  write(tn("{0} sonido guardado", "{0} sonidos guardados", s.saved), 1650, 38, { color: "#f6f1eeb3", heavy: false });
+  write("Eco", 1740, 56, { color: "#ff7a45" });
+  const blob = await new Promise((done) => c.toBlob(done, "image/png"));
+  try { await sendRaw("save_picture", new Uint8Array(await blob.arrayBuffer()), { year: String(year) }); toast(t("Guardada en tu carpeta de imágenes.")); }
+  catch (e) { toast(t(String(e))); }
+}
+
 document.addEventListener("contextmenu", (e) => { if (e.target.tagName !== "INPUT") e.preventDefault(); });
 /** Labels of the buttons that are always there. */
 function paintLabels() {
-  const labels = { "b-shuffle": t("Aleatorio"), "b-previous": t("Anterior"), "b-next": t("Siguiente"), seek: t("Posición"), "b-lyrics": t("Letra"), volume: t("Volumen"), "now-cover": t("Ver la letra"), side: t("Biblioteca"), lyrics: t("Letra") };
+  const labels = { "b-shuffle": t("Aleatorio"), "b-previous": t("Anterior"), "b-next": t("Siguiente"), seek: t("Posición"), "b-lyrics": t("Letra"), "b-adjust": t("Modificar el sonido"), "b-sleep": t("Temporizador"), "b-device": t("Dispositivos"), volume: t("Volumen"), "now-cover": t("Ver la letra"), side: t("Biblioteca"), lyrics: t("Letra") };
   for (const [id, label] of Object.entries(labels)) { $(id).setAttribute("aria-label", label); if (id !== "side" && id !== "lyrics") $(id).title = label; }
 }
 useLanguage().then(() => { paintLabels(); return load(); }).then(() => (view.phone ? invoke("sync", { search: true }).then(load, load) : null)).then(learnAll);

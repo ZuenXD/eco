@@ -14,7 +14,11 @@ data class Track(
     val addedAt: Long = 0,
     val favorite: Boolean = false,
     val lyrics: String? = null,
-)
+    val adjust: Adjust? = null,
+) {
+    /** How long it lasts as it is played. */
+    val playedMs get() = adjust?.playedMs(durationMs) ?: durationMs
+}
 
 @Serializable
 data class Playlist(val id: String, val name: String, val trackIds: List<String> = emptyList())
@@ -38,6 +42,8 @@ data class Library(val tracks: List<Track> = emptyList(), val playlists: List<Pl
     fun setFavorite(id: String, value: Boolean) = edit(id) { it.copy(favorite = value) }
     fun toggleFavorite(id: String) = edit(id) { it.copy(favorite = !it.favorite) }
     fun setLyrics(id: String, lyrics: String?) = edit(id) { it.copy(lyrics = lyrics?.trim()?.ifEmpty { null }) }
+
+    fun adjust(id: String, adjust: Adjust?) = edit(id) { it.copy(adjust = adjust?.clean(it.durationMs)) }
 
     fun createPlaylist(id: String, name: String) = if (playlist(id) != null) this else copy(playlists = playlists + Playlist(id, name.trim().ifEmpty { t("Mi playlist") }))
     fun renamePlaylist(id: String, name: String) = editPlaylist(id) { it.copy(name = name.trim().ifEmpty { it.name }) }

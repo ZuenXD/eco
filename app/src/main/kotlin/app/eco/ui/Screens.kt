@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.eco.Updater
 import app.eco.core.Library
 import app.eco.core.Track
 import java.util.Calendar
@@ -59,6 +60,7 @@ fun HomeScreen(ui: EcoUi, library: Library, open: (String) -> Unit) {
                 HeaderButtons(ui, open)
             }
         }
+        if (ui.updates.waitsForTap) item { UpdateCard(ui) }
         if (library.tracks.isEmpty()) {
             item { Welcome(ui) }
             return@LazyColumn
@@ -92,6 +94,16 @@ fun HomeScreen(ui: EcoUi, library: Library, open: (String) -> Unit) {
             TrackRow(t, ui.cover(t), ui.player.currentId == t.id, ui.repeatNote(t.id), { ui.player.play(library.tracks, t.id) }, ui.player.isPlaying) { ui.overlay = Overlay.TrackMenu(t.id, null) }
         }
     }
+}
+
+@Composable
+private fun UpdateCard(ui: EcoUi) = Row(
+    Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(CardHigh).padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Icon(Icons.Rounded.SystemUpdate, null, tint = Accent)
+    Text(t("Eco {0} ya está listo", (ui.updates.state as? Updater.State.Ready)?.version.orEmpty()), Modifier.weight(1f).padding(horizontal = 14.dp), fontWeight = FontWeight.SemiBold)
+    Button(ui.installUpdate) { Text(t("Instalar")) }
 }
 
 @Composable
@@ -199,7 +211,7 @@ fun CollectionScreen(ui: EcoUi, library: Library, id: String, back: () -> Unit) 
                 }
                 Text(name, Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp), style = MaterialTheme.typography.headlineMedium)
                 Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${countLabel(tracks.size)} · ${formatTime(tracks.sumOf { it.durationMs })}", Modifier.weight(1f), color = Muted)
+                    Text("${countLabel(tracks.size)} · ${formatTime(tracks.sumOf { it.playedMs })}", Modifier.weight(1f), color = Muted)
                     if (playlist != null) {
                         IconButton({ ui.overlay = Overlay.RenamePlaylist(id) }) { Icon(Icons.Rounded.Edit, t("Cambiar nombre"), tint = Muted) }
                         IconButton({ ui.overlay = Overlay.DeletePlaylist(id) }) { Icon(Icons.Rounded.Delete, t("Eliminar playlist"), tint = Muted) }

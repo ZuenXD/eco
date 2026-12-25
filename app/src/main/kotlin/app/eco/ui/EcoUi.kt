@@ -4,14 +4,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.eco.ComputerLink
+import app.eco.Handoff
 import app.eco.LanguageChoice
 import app.eco.LyricsFinder
 import app.eco.PlayerConnection
 import app.eco.Repository
 import app.eco.Transfer
-import app.eco.UpdateChecker
+import app.eco.SleepTimer
+import app.eco.Updater
 import app.eco.core.Library
 import app.eco.core.Track
+import java.io.File
 import java.util.UUID
 import app.eco.core.t
 import app.eco.core.tn
@@ -39,6 +42,9 @@ sealed interface Overlay {
     data class FindLyrics(val trackId: String) : Overlay
     data class WriteLyrics(val trackId: String) : Overlay
     data class ForgetComputer(val id: String) : Overlay
+    data class Adjust(val trackId: String) : Overlay
+    data object Sleep : Overlay
+    data object Devices : Overlay
     data object PickLanguage : Overlay
     data object Suggest : Overlay
     data object AddSound : Overlay
@@ -55,10 +61,15 @@ class EcoUi(
     val transfer: Transfer,
     val exportMusic: () -> Unit,
     val restoreCopy: () -> Unit,
-    val updates: UpdateChecker,
+    val updates: Updater,
     val languages: LanguageChoice,
     val openPage: (String) -> Unit,
     val wave: suspend (Track) -> ByteArray,
+    val handoff: Handoff,
+    val sleep: SleepTimer,
+    val installUpdate: () -> Unit,
+    /** Hands a picture to another app, with a title for the list of apps. */
+    val share: (File, String) -> Unit,
 ) {
     var overlay by mutableStateOf<Overlay?>(null)
 
